@@ -3,13 +3,13 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
-- (fix) Keep the book's known status ticked in the "Update status" menu, with "Remove" available, when the menu is opened with Wi-Fi off. Opening it offline used to clear the status until Wi-Fi came back on (all providers).
-- (fix) Leave Wi-Fi on after a status chosen from the "Update status" menu is saved while Wi-Fi is on. If "Enable wifi on demand" had turned it on in the background, it used to be turned off again once that finished.
 
 ## 1.8.6
 - (feat) Show a brief confirmation when a book status chosen from the "Update status" menu is saved or removed (all providers).
 - (feat) When a status is chosen from the "Update status" menu with Wi-Fi off, turn Wi-Fi on, wait for the connection, save the status and turn Wi-Fi off again, even without "Enable wifi on demand". On devices where ShelfSync can't control Wi-Fi, ask to turn it on instead, and say so if that's declined.
 - (fix) Goodreads: show the "session expired" message when the cookie is rejected. Goodreads usually sends an expired session to its sign-in page rather than refusing it outright, which went unnoticed, so updates just failed silently.
+- (fix) Keep the book's known status ticked in the "Update status" menu, with "Remove" available, when the menu is opened with Wi-Fi off. Opening it offline used to clear the status until Wi-Fi came back on (all providers).
+- (fix) Leave Wi-Fi on after a status chosen from the "Update status" menu is saved while Wi-Fi is on. If "Enable wifi on demand" had turned it on in the background, it used to be turned off again once that finished.
 
 ## 1.8.5
 - (feat) Add "Sync only when a reading session ends" to record one final progress update when a book is closed or the device sleeps, instead of at every time, percentage or page threshold. Progress is recorded without needing to reach a threshold, and no entry is added if the recorded position hasn't changed since the last sync.
