@@ -56,4 +56,5 @@ Specs run the real plugin source against `spec/support/koreader_mocks.lua`, whic
 
 - Add every user-facing change to `CHANGELOG.md` under `## Unreleased`, prefixed `(feat)` or `(fix)`, with features before fixes. Entries are written for users, in plain sentences, and name the affected provider or say "(all providers)".
 - Releases normally come from the manual `Releases` workflow (`.github/workflows/release.yml`). `tools/prepare_release.py <version>` moves Unreleased into `## <version>` and bumps `_meta.lua`. The workflow then commits `Release <version>`, tags the bare version (e.g. `1.8.6`, no `v`), and attaches `shelfsync.koplugin.zip` and `shelfsync-fetch-cookies.zip`. The plugin zip must contain a top-level `shelfsync.koplugin/` folder and leaves out `spec/`, `tools/`, dotfiles, README, CHANGELOG and LICENSE.
+- Work directly on `main`: commit and push there, no feature branches.
 - This checkout is a fork (`dliedke/ShelfSync`) of `Lyfts/ShelfSync`. The fork has no release-app secrets, so the workflow can't run here. Fork releases are made by hand to match it: commit, tag, push, build the zips with the same excludes, then `gh release create` on the fork.
