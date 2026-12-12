@@ -15,6 +15,16 @@ Run everything from the repo root: specs `require("spec.support.koreader_mocks")
 - Build a local zip from the working tree: `tools/build.sh` (needs `7z`; output in `build/`)
 - Build and install into a local KOReader: `tools/install-local.sh` (`KOREADER_DIR` defaults to `~/.config/koreader`; keeps the user's `shelfsync_config.lua`)
 
+**On this Windows machine**, `busted` isn't installed on Windows itself; it's in WSL Ubuntu. Run specs from PowerShell with `wsl -d Ubuntu --cd /mnt/c/GitLab/ShelfSync -- busted --lua=luajit` (append a spec path or `--filter` as above). Always pass `--lua=luajit`: under the default Lua 5.1, 6 specs in `auto_wifi_spec` and `read_cache_cancel_spec` fail because they yield across `pcall`, which only LuaJIT (KOReader, CI) allows. Piping `wsl` output through Git Bash's `grep` shows nothing, so filter it with PowerShell's `Select-String` instead.
+
+**Deploying to the user's Kindle.** When asked to deploy to the Kindle, copy the repo's `shelfsync/` folder to `Este Computador\Kindle Paperwhite GN433X0943660265\Internal Storage\koreader\plugins\shelfsync.koplugin\`. The Kindle is an MTP device with no drive letter, so use PowerShell `Shell.Application`:
+1. Get `NameSpace(17)`, pick the item named `Kindle*`, and walk `.GetFolder` down the path.
+2. `CopyHere` over existing files opens a replace dialog. To avoid it, first `MoveHere` the device's old `shelfsync` folder into a new `%TEMP%\shelfsync-kindle-backup-<timestamp>` folder, which also keeps a backup.
+3. `CopyHere` the repo folder and poll until the file count on the device matches the local count.
+4. To verify, copy the device folder back to a temp folder and compare file hashes.
+
+If the root `main.lua` (the plugin entry point) changed, replace `shelfsync.koplugin\main.lua` the same way: move the old one into the backup folder, `CopyHere` the new one, and check its hash. KOReader must be restarted to load the new code.
+
 There is no linter beyond `.luarc.json` (Lua LS, with `undefined-global`/`undefined-field` off because KOReader globals aren't visible).
 
 ## Architecture
@@ -26,6 +36,7 @@ There is no linter beyond `.luarc.json` (Lua LS, with `undefined-global`/`undefi
 - Provider classes (`<name>/provider.lua`) extend `common/base_provider.lua` by metatable inheritance (`setmetatable({...}, { __index = BaseProvider })`). The base class handles linking and autolinking (identifier, then ISBN, then title+author). Each provider implements `linkBook`, `getRemoteProgress`, `getRemotePercent` and `pushProgress`. Capability flags such as `tracks_progress = false` (LibraryThing) gate dispatcher actions and menus.
 - `<name>/api.lua` does HTTP. `api.on_error` set in `_buildEngine` disables the engine and shows the auth help text on `"Unauthorized"`/login errors.
 - `common/cache.lua` serializes remote writes across reader instances (`serializeUpdate`). An `interactive` (menu-initiated) update turns Wi-Fi on through `AutoWifi:whenConnected`.
+- `common/ui/status_message.lua` is one shared on-screen slot for the steps of a status change requested from a menu: turning Wi-Fi on, checking or updating the status, the result, and turning Wi-Fi off. Each message replaces the previous one and has no timeout. `AutoWifi` adds the Wi-Fi-off lines only for sessions with `force` set. `common/status_menu.lua` builds the shared "Update status" submenu, which marks a book with no status as Currently Reading through `Cache:queueReadingIfNoStatus`.
 - `common/auto_wifi.lua` keeps a single module-level Wi-Fi lease shared by all providers, so one engine can't turn Wi-Fi off under another.
 - `common/pending_updates.lua` keeps one file per provider, holding the latest unsent progress/finished state per book for up to 4 weeks.
 

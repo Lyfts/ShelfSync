@@ -11,6 +11,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local _t = require("shelfsync/lib/common/table_util")
 
 local GOODREADS = require("shelfsync/lib/goodreads/constants")
+local StatusMenu = require("shelfsync/lib/common/status_menu")
 local ICON = require("shelfsync/lib/common/constants/icons")
 local SETTING = require("shelfsync/lib/common/constants/settings")
 
@@ -118,9 +119,7 @@ function GoodreadsMenu:getSubMenuItems(book_view)
         return self:isActive() and self.settings:bookLinked()
       end,
       sub_item_table_func = function()
-        self.cache:refreshUserBook()
-
-        return self:getStatusSubMenuItems()
+        return StatusMenu.subItems(self, GOODREADS.STATUS_NAME)
       end,
       separator = true
     },

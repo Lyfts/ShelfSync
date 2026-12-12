@@ -25,6 +25,7 @@ local Notification = require("ui/widget/notification")
 local _t = require("shelfsync/lib/common/table_util")
 local Book = require("shelfsync/lib/common/book")
 local Scheduler = require("shelfsync/lib/common/scheduler")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 local throttle = require("shelfsync/lib/common/throttle")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
@@ -946,6 +947,62 @@ function SyncEngine:_progressValue(page)
   return math.floor(decimal_percent * 100 + 0.5), "percentage"
 end
 
+-- Once the open book's been marked, or found, Currently Reading (see
+-- Cache:onReading), sends where it's been read to. Page turns before that
+-- weren't sent, as the book wasn't known to be being read there, and the
+-- next one may be a while. Called in turn with the status change, so this is
+-- sent right after it. Never sends less than what's already there.
+--
+-- `report` says how it went on screen (see StatusMessage): "after" under the
+-- status change's result, only if something's sent; "always" for a book
+-- that was already Currently Reading, saying so even if nothing's sent.
+function SyncEngine:sendProgressNow(filename, report)
+  if not (self.ui.document and self.ui.document.file == filename) then return end
+  if not (self:isActive() and self.settings:syncEnabled()) then return end
+  if report == "always" then
+    StatusMessage.result(self.label, _("Already marked as %s"):format(
+      self.constants.STATUS_NAME[self.constants.STATUS.READING]))
+  end
+  local book = self:_syncedBook(filename)
+  -- state.page isn't kept while page turns aren't processed (e.g. the book
+  -- was opened offline), and the jump rule is the same as on closing.
+  local page = self:_readingPage(self.ui:getCurrentPage() or self.state.page)
+  if not (book and page) then return end
+  local value, update_type = self:_progressValue(page)
+  if not value or value <= 0 then return end
+  local function shown(progress)
+    return update_type == "pages" and _("page %s"):format(tostring(progress))
+      or ("%s%%"):format(tostring(progress))
+  end
+  local synced = self.state.synced_progress
+  local remote = self.provider:getRemoteProgress(self.state.book_status, update_type)
+  if (synced and synced.update_type == update_type and synced.value == value
+      and tostring(synced.book_id) == tostring(book.book_id))
+      or (remote and value <= remote) then
+    logger.info(self.label .. ": Currently Reading, progress already at " .. tostring(remote) .. " " .. update_type .. " (here " .. tostring(value) .. "), not sent")
+    if report == "always" then
+      StatusMessage.resultAfter(self.label, remote and value < remote
+        and _("Reading progress there is already ahead (here: %s), not sent."):format(shown(value))
+        or _("Reading progress is up to date (%s)."):format(shown(value)))
+    end
+    return
+  end
+  logger.info(self.label .. ": Currently Reading, sending progress " .. tostring(value) .. " " .. update_type)
+  if not report then
+    return self:_handlePageUpdate(filename, value, true, nil, update_type)
+  end
+  StatusMessage.stepAfter(self.label, _("Sending reading progress (%s)…"):format(shown(value)))
+  self:_handlePageUpdate(filename, value, true, function(result, reason)
+    if result then
+      StatusMessage.resultAfter(self.label, _("Reading progress updated to %s."):format(shown(value)))
+    else
+      logger.warn(self.label .. ": progress not sent: " .. tostring(reason))
+      StatusMessage.resultAfter(self.label, _("Reading progress could not be sent")
+        .. (reason and (" (" .. tostring(reason) .. ")") or "") .. ".", true)
+    end
+  end, update_type)
+end
+
 function SyncEngine:updatePageNow(callback, value, update_type)
   if not value then
     value, update_type = self:_progressValue(self.state.page)
@@ -1505,7 +1562,8 @@ function SyncEngine:startReadCache()
                 return
               end
               self:registerHighlight()
-              logger.info(self.label .. ": startReadCache - cacheUserBook completed, status=" .. (self.state.book_status.status_id or "nil"))
+              logger.info(self.label .. ": startReadCache - cacheUserBook completed, status="
+                .. (self.state.book_status.status_id or "nil") .. (err and (", error=" .. tostring(err)) or ""))
               if err then
                 return fail(err)
               end

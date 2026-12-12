@@ -3,6 +3,15 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+- (feat) Opening "Update status" when the book has no known status (e.g. it was opened with Wi-Fi off) now checks the book's status, turning Wi-Fi on if needed. If the book has no status, it's marked as Currently Reading. A status the book already has is kept and ticked. This doesn't happen when KOReader has marked the book as finished or you've just removed its status (all providers).
+- (feat) Show each step of a status change from the "Update status" menu: turning on Wi-Fi, checking or updating the status, the result, and turning off Wi-Fi. Each message stays on screen until the next one replaces it, and the last one stays until you tap it. The result is no longer a brief notice (all providers).
+- (feat) Send your current reading position as soon as the open book is marked, or found to be, Currently Reading, before Wi-Fi is turned off again. Opening "Update status" while connected also sends it when the book is already Currently Reading, so you don't have to choose Currently Reading again. A position behind the one already saved there is never sent. Each step is shown on screen: that the book is already Currently Reading, sending the position, and whether it was updated, already up to date, or couldn't be sent. Before, pages read while the status was unknown (e.g. after opening the book with Wi-Fi off) weren't sent until the next page turn, and not at all if the book was closed first (all providers).
+- (feat) Goodreads: when a status change, a status check or a progress update from the menu fails, the message now says why: Goodreads' bot check blocked it (try again in a few minutes), or Goodreads didn't answer.
+- (fix) Keep the book's known status when looking it up again fails, e.g. when Goodreads answers with its bot check. Before, the status was forgotten and reading progress stopped being sent until a later lookup worked (all providers).
+- (fix) Keep the book's known status when a status chosen from the "Update status" menu can't be saved. Before, the failed change made the book look like it had no status, so nothing was ticked in the menu and reading progress stopped being sent (all providers).
+- (fix) Goodreads: when Goodreads accepts a new shelf but the book page can't be read back afterwards, treat the book as being on that shelf. Before, a book just marked Currently Reading could still be seen as having no status, so its reading progress was never sent.
+- (fix) Goodreads: progress stopped by Goodreads' bot check is no longer counted as sent, so it's kept and sent again later.
+- (fix) Goodreads: the log now says why a status lookup or update failed (no network, a cancelled request, the bot check, or a book page without your shelf), instead of only "Could not extract CSRF token".
 
 ## 1.8.6
 - (feat) Show a brief confirmation when a book status chosen from the "Update status" menu is saved or removed (all providers).

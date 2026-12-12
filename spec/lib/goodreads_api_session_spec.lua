@@ -416,4 +416,62 @@ describe("GoodreadsApi session cookies", function()
     assert.equals(1, #requests)
     assert.stub(api.notifyAuthFailure).was_called(1)
   end)
+
+  local homepage = {
+    code = 200,
+    body = '<meta name="csrf-token" content="token" /><a href="/user/show/1">Me</a>',
+    headers = {},
+  }
+  local bot_check = { code = 202, body = "challenge", headers = { ["x-amzn-waf-action"] = "challenge" } }
+
+  it("takes a shelf Goodreads accepted as set when reading it back hits the bot check", function()
+    responses[1] = homepage
+    responses[2] = { code = 200, body = "ok", headers = {} }
+    responses[3] = bot_check
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.equals(3, #requests)
+    assert.equals(2, result.status_id)
+    assert.equals("286957", result.book_id)
+    assert.equals("currently-reading", result.shelf)
+  end)
+
+  it("doesn't take a shelf as set when the change itself hit the bot check", function()
+    responses[1] = homepage
+    responses[2] = bot_check
+    responses[3] = bot_check
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.is_nil(result and result.status_id)
+  end)
+
+  it("doesn't take progress stopped by the bot check as sent", function()
+    responses[1] = homepage
+    responses[2] = bot_check
+
+    local result = api:updateProgress("286957", 33, "percent")
+
+    assert.is_nil(result)
+    assert.equals(2, #requests)
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  it("says the bot check stopped a write that couldn't get a CSRF token", function()
+    responses[1] = bot_check
+
+    assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  it("has no failure reason once a request gets through", function()
+    responses[1] = bot_check
+    api:updateProgress("286957", 33, "percent")
+    responses[2] = homepage
+
+    api:refreshSession()
+
+    assert.is_nil(api:lastFailureReason())
+  end)
 end)

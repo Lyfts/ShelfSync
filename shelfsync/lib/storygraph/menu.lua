@@ -13,6 +13,7 @@ local SpinWidget = require("ui/widget/spinwidget")
 local _t = require("shelfsync/lib/common/table_util")
 
 local STORYGRAPH = require("shelfsync/lib/storygraph/constants")
+local StatusMenu = require("shelfsync/lib/common/status_menu")
 local ICON = require("shelfsync/lib/common/constants/icons")
 local SETTING = require("shelfsync/lib/common/constants/settings")
 
@@ -143,9 +144,7 @@ function StoryGraphMenu:getSubMenuItems(book_view)
         return self:isActive() and self.settings:bookLinked()
       end,
       sub_item_table_func = function()
-        self.cache:refreshUserBook()
-
-        return self:getStatusSubMenuItems()
+        return StatusMenu.subItems(self, STORYGRAPH.STATUS_NAME)
       end,
       separator = true
     },

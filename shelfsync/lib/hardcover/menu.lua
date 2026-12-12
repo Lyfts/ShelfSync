@@ -14,6 +14,7 @@ local SpinWidget = require("ui/widget/spinwidget")
 local _t = require("shelfsync/lib/common/table_util")
 
 local HARDCOVER = require("shelfsync/lib/hardcover/constants")
+local StatusMenu = require("shelfsync/lib/common/status_menu")
 local ICON = require("shelfsync/lib/common/constants/icons")
 local SETTING = require("shelfsync/lib/common/constants/settings")
 
@@ -173,9 +174,7 @@ function HardcoverMenu:getSubMenuItems(book_view)
         return self.settings:bookLinked()
       end,
       sub_item_table_func = function()
-        self.cache:refreshUserBook()
-
-        return self:getStatusSubMenuItems()
+        return StatusMenu.subItems(self, HARDCOVER.STATUS_NAME)
       end,
       separator = true
     },

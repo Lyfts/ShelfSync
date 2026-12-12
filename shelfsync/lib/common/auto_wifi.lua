@@ -7,7 +7,7 @@ local logger = require("shelfsync/lib/common/safe_logger")
 
 local ConfirmBox = require("ui/widget/confirmbox")
 local NetworkMgr = require("ui/network/manager")
-local Notification = require("ui/widget/notification")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 
@@ -60,7 +60,10 @@ local function finishSessionIfIdle(session)
     logger.info(session.owner.label .. ": withWifi - done, leaving Wi-Fi on")
     return
   end
+  -- Turned on for something the user asked for, so say it's going off too.
+  if session.force then StatusMessage.turningWifiOff() end
   session.owner:wifiDisableSilent(function()
+    if session.force then StatusMessage.wifiOff() end
     if active_wifi_session ~= session then return end
     active_wifi_session = nil
 
@@ -134,7 +137,9 @@ local function failRestore(session, reason)
   -- A restore that never becomes usable should not leave the radio on. Keep
   -- this session active until shutdown finishes so new callers queue instead
   -- of mistaking the half-connected interface for a usable connection.
+  if session.force then StatusMessage.turningWifiOff() end
   session.owner:wifiDisableSilent(function()
+    if session.force then StatusMessage.wifiOff() end
     if active_wifi_session ~= session then return end
     active_wifi_session = nil
 
@@ -335,9 +340,7 @@ function AutoWifi:whenConnected(callback)
       -- Restoring takes a while (about 10 seconds on a Kindle), so say
       -- something's happening rather than leave the tap looking ignored.
       logger.info(self.label .. ": turning Wi-Fi on for a requested update")
-      UIManager:show(Notification:new {
-        text = self.label .. ": " .. _("Turning on Wi-Fi…"),
-      })
+      StatusMessage.step(self.label, _("Turning on Wi-Fi…"))
     end
     callback(nil)
     return

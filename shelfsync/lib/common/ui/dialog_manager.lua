@@ -5,11 +5,11 @@ local Trapper = require("ui/trapper")
 
 local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
-local Notification = require("ui/widget/notification")
 local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
 local logger = require("shelfsync/lib/common/safe_logger")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 
 local JournalDialog = require("shelfsync/lib/common/ui/journal_dialog")
 local SearchDialog = require("shelfsync/lib/common/ui/search_dialog")
@@ -239,25 +239,19 @@ function DialogManager:showError(err, timeout)
   })
 end
 
--- A brief confirmation that something the user asked for went through.
-function DialogManager:showSuccess(text)
-  UIManager:show(Notification:new {
-    text = self.label and (self.label .. ": " .. text) or text,
-  })
-end
-
 -- Reports how a status change chosen in a menu went (see
--- Cache:queueBookStatus/queueBookRemoval): a brief note when it was saved,
--- otherwise `failure_text`, with why if there was no connection for it.
+-- Cache:queueBookStatus/queueBookRemoval): `success_text` when it was saved,
+-- otherwise `failure_text`, with why if there was no connection for it. It
+-- replaces the steps shown on the way, and stays up until it's tapped or
+-- Wi-Fi being turned off again is added below it, as it can come a while
+-- after the tap (see StatusMessage).
 function DialogManager:showStatusResult(saved, success_text, failure_text, wifi_error)
   if saved then
-    self:showSuccess(success_text)
-  -- Can come a while after the tap, e.g. once Wi-Fi gave up, so leave it up
-  -- long enough to be noticed.
+    StatusMessage.result(self.label, _(success_text))
   elseif wifi_error then
-    self:showError(failure_text .. " (" .. tostring(wifi_error) .. ")", 6)
+    StatusMessage.result(self.label, _(failure_text) .. " (" .. tostring(wifi_error) .. ")", true)
   else
-    self:showError(failure_text, 6)
+    StatusMessage.result(self.label, _(failure_text), true)
   end
 end
 

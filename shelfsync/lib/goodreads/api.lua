@@ -821,11 +821,11 @@ function GoodreadsApi:extract_csrf(html, fresh_only)
 end
 
 function GoodreadsApi:request(url, method, data, custom_headers, request_options)
+  -- Why this request didn't get through, for lastFailureReason.
+  self.last_failure = nil
   if not NetworkManager:isConnected() or not self.enabled then
-    if self.settings then
-      self.settings:debugWarn("Goodreads: request() aborted before sending - NetworkManager connected="
-        .. tostring(NetworkManager:isConnected()) .. " enabled=" .. tostring(self.enabled) .. " url=" .. url)
-    end
+    logger.warn("Goodreads: request not sent - connected="
+      .. tostring(NetworkManager:isConnected()) .. " enabled=" .. tostring(self.enabled) .. " url=" .. url)
     return nil, "Network not connected"
   end
 
@@ -1085,6 +1085,9 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
     local code_num = tonumber(code)
     local session_cookie = headers["x-session-cookie"]
     headers["x-session-cookie"] = nil
+    if code_num == 202 or headers["x-amzn-waf-action"] then
+      self.last_failure = "bot_check"
+    end
 
     -- GET redirects were already followed in the subprocess, so a rejected
     -- cookie usually shows up as having ended on the sign-in page (often
@@ -1130,12 +1133,21 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
 
     return code_num, response, headers
   end
-  if self.settings then
-    self.settings:debugWarn("Goodreads: request() subprocess did not complete - completed="
-      .. tostring(completed) .. " content_present=" .. tostring(content ~= nil)
-      .. " (no HTTP response was received) url=" .. url)
-  end
+  -- e.g. cancelled by a tap on the screen while it was being sent.
+  logger.warn("Goodreads: request got no response (cancelled or interrupted) - completed="
+    .. tostring(completed) .. " content_present=" .. tostring(content ~= nil) .. " url=" .. url)
+  self.last_failure = "no_response"
   return nil, "Request failed"
+end
+
+-- Why the last request didn't get through, worded for the user, or nil
+-- (see Cache:failureReason).
+function GoodreadsApi:lastFailureReason()
+  if self.last_failure == "bot_check" then
+    return "blocked by Goodreads' bot check, try again in a few minutes"
+  elseif self.last_failure == "no_response" then
+    return "Goodreads didn't answer, or the request was interrupted"
+  end
 end
 
 -- Read-only account check, mirroring the separate Goodreads plugin's GET
@@ -1210,7 +1222,13 @@ end
 -- neither), caching both on self so every write only needs one extra GET.
 -- request() keeps any cookies this GET sets for the requests that follow.
 function GoodreadsApi:refreshSession()
-  local code, html = self:request(base_url .. "/", "GET")
+  local code, html, _headers, request_error = self:request(base_url .. "/", "GET")
+  if code ~= 200 then
+    -- The reason a write then fails to find a CSRF token: 202 is Goodreads'
+    -- bot check, nil no response at all.
+    logger.warn("Goodreads: couldn't load the homepage for a CSRF token - code=" .. tostring(code)
+      .. " error=" .. tostring(request_error or (code == nil and html) or nil))
+  end
   if code == 200 and html and not html:find("/user/show/%d+")
       and html:find("/user/sign_in", 1, true) then
     -- The logged-out homepage: it still has a CSRF token, but a write sent
@@ -1344,6 +1362,7 @@ function GoodreadsApi:findUserBook(book_id, _user_id)
   local code, html = self:request(book_url, "GET")
 
   if code ~= 200 or not html then
+    logger.warn("Goodreads: couldn't fetch the book page to read its shelf - code=" .. tostring(code))
     return {}, "Failed to fetch book"
   end
 
@@ -1365,6 +1384,8 @@ function GoodreadsApi:findUserBook(book_id, _user_id)
   -- Keep JSON null distinct from a missing field: only null confirms that
   -- it is safe to add the book to Currently Reading automatically.
   if shelving == nil then
+    logger.warn("Goodreads: book page has no shelf for the viewer - book_cache="
+      .. tostring(cache ~= nil) .. " book=" .. tostring(book ~= nil) .. " response_length=" .. #html)
     return {}, "Failed to read shelf from book page"
   end
 
@@ -1375,6 +1396,7 @@ function GoodreadsApi:findUserBook(book_id, _user_id)
     local ref = _t.dig(shelving, "__ref")
     shelf_name = ref and _t.dig(cache, ref, "shelf", "name")
     if type(shelf_name) ~= "string" or shelf_name == "" then
+      logger.warn("Goodreads: book page's shelf has no name")
       return {}, "Failed to read shelf from book page"
     end
   end
@@ -1491,8 +1513,25 @@ function GoodreadsApi:updateUserBook(book_id, status_id)
   self.settings:debugLog("Goodreads: updateUserBook POST response code=" .. tostring(code))
 
   if code and code >= 200 and code < 300 then
-    return self:findUserBook(book_id)
+    local status, lookup_error = self:findUserBook(book_id)
+    if lookup_error and code ~= 202 and (status_id == 1 or status_id == 2 or status_id == 3) then
+      -- Goodreads took the change, only reading it back failed (e.g. its bot
+      -- check on the book page). Without the status, progress wouldn't be
+      -- sent, so it's taken as set.
+      logger.warn("Goodreads: shelf set to " .. shelf .. ", but reading it back failed, assuming it")
+      return {
+        id = book_id,
+        book_id = book_id,
+        status_id = status_id,
+        shelved = true,
+        shelf = shelf,
+        book_num_of_pages = 0,
+        page_count = 0,
+      }
+    end
+    return status
   end
+  logger.warn("Goodreads: shelf update failed - code=" .. tostring(code))
   self.settings:debugWarn("Goodreads: updateUserBook failed - code=" .. tostring(code)
     .. " response_length=" .. tostring(type(resp) == "string" and #resp or 0))
   return nil
@@ -1562,9 +1601,12 @@ function GoodreadsApi:updateProgress(book_id, value, update_type, note)
   }, custom_headers)
   self.settings:debugLog("Goodreads: updateProgress POST response code=" .. tostring(code))
 
-  if code and code >= 200 and code < 300 then
+  -- 202 is Goodreads' bot check, not the progress being saved.
+  if code and code >= 200 and code < 300 and code ~= 202 then
+    logger.info("Goodreads: progress sent (" .. tostring(value) .. " " .. tostring(update_type) .. ")")
     return self:findUserBook(book_id)
   end
+  logger.warn("Goodreads: progress update failed - code=" .. tostring(code))
   self.settings:debugWarn("Goodreads: updateProgress failed - code=" .. tostring(code)
     .. " response_length=" .. tostring(type(resp) == "string" and #resp or 0))
   return nil
