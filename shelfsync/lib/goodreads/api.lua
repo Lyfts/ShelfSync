@@ -98,7 +98,8 @@ end
 
 local function is_sign_in_url(url)
   if type(url) ~= "string" then return false end
-  local lower_url = url:lower()
+  -- Only the path: a search query could contain "signin" too.
+  local lower_url = url:match("^[^?#]*"):lower()
   return lower_url:find("/user/sign_in", 1, true) ~= nil
     or lower_url:find("signin", 1, true) ~= nil
 end
@@ -1085,8 +1086,12 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
     local session_cookie = headers["x-session-cookie"]
     headers["x-session-cookie"] = nil
 
+    -- GET redirects were already followed in the subprocess, so a rejected
+    -- cookie usually shows up as having ended on the sign-in page (often
+    -- with a 200), rather than as a 401 or a redirect to it.
     local redirect = headers["location"] or ""
-    if code_num == 401 or is_sign_in_url(redirect) then
+    if code_num == 401 or is_sign_in_url(redirect)
+        or (is_goodreads_origin(url) and (is_sign_in_url(headers["x-final-url"]) or is_sign_in_page(response))) then
       -- Unless the cookie it went out with has been replaced since.
       if self.session_generation == sent_generation and saved_cookie(self) == sent_saved then
         forget_session(self)
@@ -1206,6 +1211,15 @@ end
 -- request() keeps any cookies this GET sets for the requests that follow.
 function GoodreadsApi:refreshSession()
   local code, html = self:request(base_url .. "/", "GET")
+  if code == 200 and html and not html:find("/user/show/%d+")
+      and html:find("/user/sign_in", 1, true) then
+    -- The logged-out homepage: it still has a CSRF token, but a write sent
+    -- with it would just be rejected, so report the session instead.
+    logger.warn("Goodreads: homepage is signed out, session cookie rejected")
+    self.last_csrf = nil
+    self:notifyAuthFailure()
+    return nil, self.last_user_id
+  end
   if code == 200 and html then
     self:extract_csrf(html)
     local uid = html:match("/user/show/(%d+)")

@@ -10,3 +10,4 @@ __pycache__/
 graphify-out/
 .serena
 /build
+.vs/

@@ -5,9 +5,11 @@ local Trapper = require("ui/trapper")
 
 local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
+local Notification = require("ui/widget/notification")
 local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
+local logger = require("shelfsync/lib/common/safe_logger")
 
 local JournalDialog = require("shelfsync/lib/common/ui/journal_dialog")
 local SearchDialog = require("shelfsync/lib/common/ui/search_dialog")
@@ -60,8 +62,10 @@ function DialogManager:maybeConfirm(options)
   local manual_confirm_callback = options.no_confirm_callback
   options.no_confirm_callback = nil
 
+  logger.info(tostring(self.label) .. ": menu action chosen, confirm=" .. tostring(self.settings:menuConfirm()))
   if self.settings:menuConfirm() then
     options.ok_callback = function()
+      logger.info(tostring(self.label) .. ": menu action confirmed")
       original_callback()
       if manual_confirm_callback then
         manual_confirm_callback()
@@ -227,12 +231,34 @@ function DialogManager:journalEntryForm(text, document, page, remote_pages, init
   end)
 end
 
-function DialogManager:showError(err)
+function DialogManager:showError(err, timeout)
   UIManager:show(InfoMessage:new {
     text = err,
     icon = "notice-warning",
-    timeout = 2
+    timeout = timeout or 2
   })
+end
+
+-- A brief confirmation that something the user asked for went through.
+function DialogManager:showSuccess(text)
+  UIManager:show(Notification:new {
+    text = self.label and (self.label .. ": " .. text) or text,
+  })
+end
+
+-- Reports how a status change chosen in a menu went (see
+-- Cache:queueBookStatus/queueBookRemoval): a brief note when it was saved,
+-- otherwise `failure_text`, with why if there was no connection for it.
+function DialogManager:showStatusResult(saved, success_text, failure_text, wifi_error)
+  if saved then
+    self:showSuccess(success_text)
+  -- Can come a while after the tap, e.g. once Wi-Fi gave up, so leave it up
+  -- long enough to be noticed.
+  elseif wifi_error then
+    self:showError(failure_text .. " (" .. tostring(wifi_error) .. ")", 6)
+  else
+    self:showError(failure_text, 6)
+  end
 end
 
 return DialogManager

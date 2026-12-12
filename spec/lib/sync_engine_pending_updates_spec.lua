@@ -11,6 +11,7 @@
 
 local mocks = require("spec.support.koreader_mocks")
 local UIManager, NetworkMgr, ReaderUI = mocks.UIManager, mocks.NetworkMgr, mocks.ReaderUI
+local Device = require("device")
 
 local DocSettings = require("docsettings")
 local LuaSettings = require("luasettings")
@@ -84,7 +85,7 @@ local function queue(settings, filename, progress, finished)
 end
 
 describe("SyncEngine pending updates", function()
-  local document, current_page, shown
+  local document, current_page, shown, notified, prompt
   local original_show
 
   local function newUi(doc)
@@ -135,8 +136,14 @@ describe("SyncEngine pending updates", function()
     goOffline()
 
     shown = {}
+    notified = {}
+    prompt = nil
     original_show = UIManager.show
-    UIManager.show = function(_, widget) table.insert(shown, widget.text) end
+    UIManager.show = function(_, widget)
+      table.insert(shown, widget.text)
+      -- A question for the user (e.g. to turn Wi-Fi on), left for the test to answer.
+      if widget.ok_callback and widget.cancel_callback then prompt = widget end
+    end
     G_reader_settings.readSetting = function(_, key)
       if key == "end_document_action" then return "mark_read" end
     end
@@ -197,6 +204,13 @@ describe("SyncEngine pending updates", function()
         dialog_manager = {
           maybeConfirm = function(_, options) options.ok_callback() end,
           showError = function(_, text) table.insert(shown, text) end,
+          showStatusResult = function(_, saved, success_text, failure_text, wifi_error)
+            if saved then
+              table.insert(notified, success_text)
+            else
+              table.insert(shown, wifi_error and (failure_text .. " (" .. wifi_error .. ")") or failure_text)
+            end
+          end,
         },
       }
       for _, item in ipairs(menu:getStatusSubMenuItems()) do
@@ -1326,7 +1340,8 @@ describe("SyncEngine pending updates", function()
     it("drops pending updates when the book is removed through the menu, even if that fails", function()
       goOnline()
       openBook()
-      goOffline()
+      -- Wi-Fi's on, so it's tried without asking, but there's no connection.
+      NetworkMgr._connected = false
       ui.doc_settings:saveSetting("summary", { status = "complete" })
       queue(settings, FILE, 50, true)
 
@@ -1367,14 +1382,91 @@ describe("SyncEngine pending updates", function()
     it("says when a status chosen from the menu couldn't be set", function()
       goOnline()
       openBook()
-      goOffline()
+      -- Wi-Fi's on, so it's tried without asking, but there's no connection.
+      NetworkMgr._connected = false
 
       chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
       UIManager:_runUntilIdle()
 
       assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
       assert.are.same({ "Book status could not be updated" }, shown)
+      assert.are.same({}, notified)
       assert.is_nil(pending(settings))
+    end)
+
+    it("says when a status chosen from the menu was set", function()
+      goOnline()
+      openBook()
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+
+      assert.are.equal(STATUS.FINISHED, remote.status_id)
+      assert.are.same({ "Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] }, notified)
+    end)
+
+    it("turns Wi-Fi on for a status chosen from the menu, and off again once it's set", function()
+      goOnline()
+      openBook()
+      goOffline()
+      -- Even without "Enable wifi on demand".
+      engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, false)
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+
+      assert.is_nil(prompt)
+      assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
+      assert.are.equal(STATUS.FINISHED, remote.status_id)
+      assert.are.same({ "Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] }, notified)
+      assert.is_false(NetworkMgr:isWifiOn())
+    end)
+
+    describe("on a device that can't turn Wi-Fi on by itself", function()
+      local original_has_wifi_restore
+
+      before_each(function()
+        original_has_wifi_restore = Device.hasWifiRestore
+        Device.hasWifiRestore = function() return false end
+      end)
+
+      after_each(function()
+        Device.hasWifiRestore = original_has_wifi_restore
+      end)
+
+      it("asks to turn Wi-Fi on for a status chosen from the menu, and sets it once connected", function()
+        goOnline()
+        openBook()
+        goOffline()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        assert.is_truthy(prompt, "expected a prompt to turn Wi-Fi on")
+        assert.are.same({}, calls.updateUserBook)
+
+        prompt.ok_callback()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
+        assert.are.equal(STATUS.FINISHED, remote.status_id)
+        assert.are.same({ "Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] }, notified)
+      end)
+
+      it("doesn't try to set a status chosen from the menu if turning Wi-Fi on is declined", function()
+        goOnline()
+        openBook()
+        goOffline()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        prompt.cancel_callback()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.equal(STATUS.READING, remote.status_id)
+        assert.are.equal("Book status could not be updated (Wi-Fi is off)", shown[#shown])
+        assert.are.same({}, notified)
+      end)
     end)
 
     it("refreshes the status menu once a status is set, unless another menu was opened in the meantime", function()

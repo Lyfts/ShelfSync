@@ -9,9 +9,24 @@ function Cache:new(o) return setmetatable(o, self) end
 -- Live, queued and manual writes share an order across reader instances.
 local provider_updates = {}
 
-function Cache:serializeUpdate(callback)
+-- `interactive` is set for a change the user asked for from a menu: Wi-Fi
+-- is turned on for it if needed, and off again once it's done, even without
+-- "Enable wifi on demand" (see AutoWifi:whenConnected). If the device can't
+-- do that and the user declines to turn it on, `callback` is still called
+-- in turn, with that as its error.
+function Cache:serializeUpdate(callback, interactive, _connected)
+  if interactive and not _connected and self.wifi.whenConnected then
+    self.wifi:whenConnected(function(declined)
+      self:serializeUpdate(declined and function() callback(declined) end or callback, interactive, true)
+    end)
+    return
+  end
+
   local key = self.settings.sidecar_key
   if provider_updates[key] then
+    if interactive then
+      logger.info(key .. ": requested update waits for " .. #provider_updates[key] .. " earlier update(s)")
+    end
     table.insert(provider_updates[key], callback)
     return
   end
@@ -20,6 +35,9 @@ function Cache:serializeUpdate(callback)
   -- A callback queued behind another returns before it runs. Hold one Wi-Fi
   -- lease around the entire drain, including when a manual status starts it.
   self.wifi:withWifi(function(_wifi_enabled, wifi_error)
+    if interactive then
+      logger.info(key .. ": sending requested update, wifi_error=" .. tostring(wifi_error))
+    end
     for _, update in ipairs(updates) do
       local ok, err = pcall(update, wifi_error)
       if not ok then
@@ -27,7 +45,7 @@ function Cache:serializeUpdate(callback)
       end
     end
     provider_updates[key] = nil
-  end)
+  end, interactive)
 end
 
 -- Returns whether the provider accepted the new status. Once a finished
@@ -60,8 +78,11 @@ end
 
 -- Menu actions refresh only after their queued write has finished. A status
 -- chosen there replaces a queued "finished", even if it can't be set now.
-function Cache:queueBookStatus(filename, status, callback)
+-- `callback(saved, wifi_error)`. `interactive` is set for a status the user
+-- chose (see serializeUpdate).
+function Cache:queueBookStatus(filename, status, callback, interactive)
   local book_id = self.settings:readBookSetting(filename, "book_id")
+  logger.info(self.settings.sidecar_key .. ": status " .. tostring(status) .. " chosen, interactive=" .. tostring(interactive))
   self:serializeUpdate(function(wifi_error)
     local saved = false
     if tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id) then
@@ -75,13 +96,15 @@ function Cache:queueBookStatus(filename, status, callback)
       end
       saved = not wifi_error and self:updateBookStatus(filename, status)
     end
-    if callback then callback(saved) end
-  end)
+    logger.info(self.settings.sidecar_key .. ": status " .. tostring(status) .. " saved=" .. tostring(saved))
+    if callback then callback(saved, wifi_error) end
+  end, interactive)
 end
 
 -- Like a status chosen in the menus, this replaces what's queued for the
--- book, even if it can't be removed now.
-function Cache:queueBookRemoval(filename, callback)
+-- book, even if it can't be removed now. Takes `interactive` and calls
+-- back like queueBookStatus.
+function Cache:queueBookRemoval(filename, callback, interactive)
   local book_id = self.settings:readBookSetting(filename, "book_id")
   local function linked()
     return tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id)
@@ -110,8 +133,8 @@ function Cache:queueBookRemoval(filename, callback)
         end
       end
     end
-    if callback then callback(removed) end
-  end)
+    if callback then callback(removed, wifi_error) end
+  end, interactive)
 end
 
 -- Refreshes the open book's remote status. Once it's closed, which clears

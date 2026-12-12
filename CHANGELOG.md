@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+## 1.8.6
+- (feat) Show a brief confirmation when a book status chosen from the "Update status" menu is saved or removed (all providers).
+- (feat) When a status is chosen from the "Update status" menu with Wi-Fi off, turn Wi-Fi on, wait for the connection, save the status and turn Wi-Fi off again, even without "Enable wifi on demand". On devices where ShelfSync can't control Wi-Fi, ask to turn it on instead, and say so if that's declined.
+- (fix) Goodreads: show the "session expired" message when the cookie is rejected. Goodreads usually sends an expired session to its sign-in page rather than refusing it outright, which went unnoticed, so updates just failed silently.
+
 ## 1.8.5
 - (feat) Add "Sync only when a reading session ends" to record one final progress update when a book is closed or the device sleeps, instead of at every time, percentage or page threshold. Progress is recorded without needing to reach a threshold, and no entry is added if the recorded position hasn't changed since the last sync.
 - (fix) Keep the highlight "Add note" action available while a book's remote status is still loading, or when it is Read, Did Not Finish or To Read. It no longer greys out after reopening a book or connecting Wi-Fi until the status lookup succeeds.

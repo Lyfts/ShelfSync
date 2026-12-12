@@ -375,4 +375,45 @@ describe("GoodreadsApi session cookies", function()
     assert.equals("token-for-fresh", requests[2].headers["X-CSRF-Token"])
     assert.equals("goodreads-session=secret; _session_id2=fresh", sent_cookies[2])
   end)
+
+  it("reports a rejected cookie when a page ends up on the sign-in page", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 302, headers = { location = "https://www.goodreads.com/user/sign_in" } }
+    responses[2] = {
+      code = 200,
+      body = '<form action="/user/sign_in"><input name="email" /></form>',
+      headers = {},
+    }
+
+    local _, _, _, err = api:request("https://www.goodreads.com/book/show/1")
+
+    assert.equals("Unauthorized", err)
+    assert.stub(api.notifyAuthFailure).was_called(1)
+  end)
+
+  it("doesn't mistake a search for \"signin\" for the sign-in page", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 200, body = "results", headers = {} }
+
+    local code, _, _, err = api:request("https://www.goodreads.com/search?q=signing")
+
+    assert.equals(200, code)
+    assert.is_nil(err)
+    assert.stub(api.notifyAuthFailure).was_not_called()
+  end)
+
+  it("reports a rejected cookie instead of updating a shelf from the signed-out homepage", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = {
+      code = 200,
+      body = '<meta name="csrf-token" content="anon" /><a href="/user/sign_in">Sign in</a>',
+      headers = {},
+    }
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.is_nil(result)
+    assert.equals(1, #requests)
+    assert.stub(api.notifyAuthFailure).was_called(1)
+  end)
 end)

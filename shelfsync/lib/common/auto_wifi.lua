@@ -2,8 +2,12 @@
 local SETTING = require("shelfsync/lib/common/constants/settings")
 
 local Device = require("device")
+local _ = require("gettext")
+local logger = require("shelfsync/lib/common/safe_logger")
 
+local ConfirmBox = require("ui/widget/confirmbox")
 local NetworkMgr = require("ui/network/manager")
+local Notification = require("ui/widget/notification")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 
@@ -54,7 +58,7 @@ local function finishSessionIfIdle(session)
     -- fresh restore after the shutdown callback completes.
     local queued = session.after_close or {}
     for _, request in ipairs(queued) do
-      request.owner:withWifi(request.callback)
+      request.owner:withWifi(request.callback, request.force_restore)
     end
   end)
 end
@@ -111,7 +115,8 @@ local function failRestore(session, reason)
   local callbacks = session.callbacks
   session.callbacks = {}
 
-  session.owner.settings:debugWarn(session.owner.label .. ": withWifi - connectivity restore failed: " .. tostring(reason))
+  logger.warn(session.owner.label .. ": withWifi - connectivity restore failed: " .. tostring(reason)
+    .. " associated=" .. tostring(session.associated))
   for _, request in ipairs(callbacks) do
     invokeWithWifi(request.callback, false, nil, reason)
   end
@@ -125,7 +130,7 @@ local function failRestore(session, reason)
 
     local queued = session.after_close or {}
     for _, request in ipairs(queued) do
-      request.owner:withWifi(request.callback)
+      request.owner:withWifi(request.callback, request.force_restore)
     end
   end)
 end
@@ -153,8 +158,9 @@ local function finishRestore(session)
   NetworkMgr.wifi_was_on = session.original_on
   G_reader_settings:saveSetting("wifi_was_on", session.original_on)
 
-  session.owner.settings:debugLog(session.owner.label .. ": withWifi - online check finished, wifi_on=" .. tostring(NetworkMgr:isWifiOn())
-    .. " queued_callbacks=" .. #session.callbacks)
+  local msg = session.owner.label .. ": withWifi - online check finished, wifi_on=" .. tostring(NetworkMgr:isWifiOn())
+    .. " queued_callbacks=" .. #session.callbacks
+  if session.force then logger.info(msg) else session.owner.settings:debugLog(msg) end
   dispatchQueued(session, true)
 end
 
@@ -172,38 +178,47 @@ local function checkOnline(session)
   UIManager:scheduleIn(ONLINE_CHECK_INTERVAL, session.online_check)
 end
 
-function AutoWifi:withWifi(callback)
+-- Whether withWifi can turn Wi-Fi on by itself, and off again afterwards.
+-- `force` is for something the user asked for (see whenConnected), which
+-- does so even without "Enable wifi on demand".
+function AutoWifi:canRestoreWifi(force)
+  return (force or self.settings:readSetting(SETTING.SHARED.ENABLE_WIFI))
+    and not NetworkMgr.pending_connection
+    and Device:hasWifiRestore()
+    and G_reader_settings:nilOrFalse("airplanemode")
+end
+
+-- `force_restore`: see canRestoreWifi.
+function AutoWifi:withWifi(callback, force_restore)
+  -- Something the user asked for is always logged, to tell why it did nothing.
+  local settings = self.settings
+  local log = force_restore and function(msg) logger.info(msg) end
+    or function(msg) settings:debugLog(msg) end
   local session = active_wifi_session
   if session then
     if session.closing then
-      self.settings:debugLog(self.label .. ": withWifi - wifi shutdown in progress, queuing")
+      log(self.label .. ": withWifi - wifi shutdown in progress, queuing")
       session.after_close = session.after_close or {}
-      table.insert(session.after_close, { owner = self, callback = callback })
+      table.insert(session.after_close, { owner = self, callback = callback, force_restore = force_restore })
     elseif session.connected then
-      self.settings:debugLog(self.label .. ": withWifi - reusing active wifi session")
+      log(self.label .. ": withWifi - reusing active wifi session")
       invokeWithWifi(callback, true, session)
     else
-      self.settings:debugLog(self.label .. ": withWifi - restore already in flight, queuing")
+      log(self.label .. ": withWifi - restore already in flight, queuing")
       table.insert(session.callbacks, { owner = self, callback = callback })
     end
     return
   end
 
   if NetworkMgr:isWifiOn() then
-    self.settings:debugLog(self.label .. ": withWifi - wifi already on, calling back immediately")
+    log(self.label .. ": withWifi - wifi already on, calling back immediately")
     invokeWithWifi(callback, false, nil)
     return
   end
 
-  local enable_wifi_setting = self.settings:readSetting(SETTING.SHARED.ENABLE_WIFI)
-  local has_wifi_restore = Device:hasWifiRestore()
-  local not_airplane_mode = G_reader_settings:nilOrFalse("airplanemode")
-  if enable_wifi_setting
-      and not NetworkMgr.pending_connection
-      and has_wifi_restore
-      and not_airplane_mode then
+  if self:canRestoreWifi(force_restore) then
 
-    self.settings:debugLog(self.label .. ": withWifi - wifi off, restoring automatically")
+    log(self.label .. ": withWifi - wifi off, restoring automatically")
     session = {
       owner = self,
       callbacks = { { owner = self, callback = callback } },
@@ -215,6 +230,7 @@ function AutoWifi:withWifi(callback)
       associated = false,
       dispatching = false,
       closing = false,
+      force = force_restore == true,
     }
     active_wifi_session = session
 
@@ -227,15 +243,18 @@ function AutoWifi:withWifi(callback)
     NetworkMgr:scheduleConnectivityCheck(function()
       if active_wifi_session ~= session or session.associated or session.closing then return end
       session.associated = true
-      self.settings:debugLog(self.label .. ": withWifi - interface connected, waiting for network readiness")
+      log(self.label .. ": withWifi - interface connected, waiting for network readiness")
       checkOnline(session)
     end)
   else
     -- Auto-connect is unavailable or disabled: don't leave callers hanging,
     -- let them handle the "still not connected" case themselves (e.g. retry).
-    self.settings:debugLog(self.label .. ": withWifi - wifi off, not auto-restoring - enable_wifi_setting="
-      .. tostring(enable_wifi_setting) .. " pending_connection=" .. tostring(NetworkMgr.pending_connection)
-      .. " has_wifi_restore=" .. tostring(has_wifi_restore) .. " not_airplane_mode=" .. tostring(not_airplane_mode))
+    log(self.label .. ": withWifi - wifi off, not auto-restoring - enable_wifi_setting="
+      .. tostring(self.settings:readSetting(SETTING.SHARED.ENABLE_WIFI))
+      .. " force=" .. tostring(force_restore == true)
+      .. " pending_connection=" .. tostring(NetworkMgr.pending_connection)
+      .. " has_wifi_restore=" .. tostring(Device:hasWifiRestore())
+      .. " not_airplane_mode=" .. tostring(G_reader_settings:nilOrFalse("airplanemode")))
     invokeWithWifi(callback, false, nil)
   end
 end
@@ -275,6 +294,54 @@ function AutoWifi:wifiPrompt(callback)
   else
     NetworkMgr:promptWifiOn(network_callback)
   end
+end
+
+-- For something the user asked for from a menu (e.g. setting a book's
+-- status), where failing because Wi-Fi happens to be off would be
+-- confusing. Calls `callback(wifi_error)` once the request can be attempted:
+-- straight away when Wi-Fi is on, or when the device lets withWifi(cb, true)
+-- turn it on, wait for the connection, and turn it off again when done;
+-- otherwise after asking to turn Wi-Fi on and waiting for the connection.
+-- `wifi_error` is set if the user declines or airplane mode is on, so the
+-- caller can report that instead of trying.
+function AutoWifi:whenConnected(callback)
+  local wifi_on = NetworkMgr:isWifiOn()
+  local can_restore = not wifi_on and self:canRestoreWifi(true)
+  logger.info(self.label .. ": whenConnected - wifi_on=" .. tostring(wifi_on)
+    .. " can_restore=" .. tostring(can_restore)
+    .. " has_wifi_restore=" .. tostring(Device:hasWifiRestore())
+    .. " pending_connection=" .. tostring(NetworkMgr.pending_connection))
+  if wifi_on or can_restore then
+    if can_restore then
+      -- Restoring takes a while (about 10 seconds on a Kindle), so say
+      -- something's happening rather than leave the tap looking ignored.
+      logger.info(self.label .. ": turning Wi-Fi on for a requested update")
+      UIManager:show(Notification:new {
+        text = self.label .. ": " .. _("Turning on Wi-Fi…"),
+      })
+    end
+    callback(nil)
+    return
+  end
+
+  if G_reader_settings:isTrue("airplanemode") then
+    callback(_("Airplane mode is on"))
+    return
+  end
+
+  logger.info(self.label .. ": whenConnected - asking to turn Wi-Fi on")
+  UIManager:show(ConfirmBox:new {
+    text = _("Wi-Fi is off. Turn it on to update ") .. self.label .. "?",
+    ok_text = _("Turn on"),
+    ok_callback = function()
+      NetworkMgr:turnOnWifiAndWaitForConnection(function()
+        callback(nil)
+      end)
+    end,
+    cancel_callback = function()
+      callback(_("Wi-Fi is off"))
+    end,
+  })
 end
 
 function AutoWifi:wifiDisablePrompt()
