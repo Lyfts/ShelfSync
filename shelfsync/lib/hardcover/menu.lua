@@ -173,7 +173,7 @@ function HardcoverMenu:getSubMenuItems(book_view)
         return self.settings:bookLinked()
       end,
       sub_item_table_func = function()
-        self.cache:cacheUserBook()
+        self.cache:refreshUserBook()
 
         return self:getStatusSubMenuItems()
       end,

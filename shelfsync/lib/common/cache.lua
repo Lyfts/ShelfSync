@@ -1,3 +1,4 @@
+local NetworkManager = require("ui/network/manager")
 local logger = require("shelfsync/lib/common/safe_logger")
 local STATUS = require("shelfsync/lib/common/constants/status").STATUS
 
@@ -164,6 +165,15 @@ function Cache:cacheUserBook(filename)
     end
   end
   return errors
+end
+
+-- For a menu showing the open book's status, e.g. "Update status": looks it
+-- up again when connected, but offline keeps the one already known, which
+-- the failed lookup would clear (leaving nothing ticked and "Remove" greyed
+-- out until Wi-Fi came back).
+function Cache:refreshUserBook()
+  if not NetworkManager:isConnected() then return end
+  return self:cacheUserBook()
 end
 
 return Cache

@@ -3,6 +3,8 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+- (fix) Keep the book's known status ticked in the "Update status" menu, with "Remove" available, when the menu is opened with Wi-Fi off. Opening it offline used to clear the status until Wi-Fi came back on (all providers).
+- (fix) Leave Wi-Fi on after a status chosen from the "Update status" menu is saved while Wi-Fi is on. If "Enable wifi on demand" had turned it on in the background, it used to be turned off again once that finished.
 
 ## 1.8.6
 - (feat) Show a brief confirmation when a book status chosen from the "Update status" menu is saved or removed (all providers).

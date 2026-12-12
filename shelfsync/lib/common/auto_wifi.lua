@@ -50,6 +50,16 @@ local function finishSessionIfIdle(session)
   end
 
   session.closing = true
+  if session.keep_on then
+    -- The user asked for something while Wi-Fi was on (see whenConnected), so
+    -- it's left on, as if they'd turned it on themselves. Nothing waits in
+    -- after_close: requests only queue there while the radio's shutting down.
+    active_wifi_session = nil
+    NetworkMgr.wifi_was_on = true
+    G_reader_settings:saveSetting("wifi_was_on", true)
+    logger.info(session.owner.label .. ": withWifi - done, leaving Wi-Fi on")
+    return
+  end
   session.owner:wifiDisableSilent(function()
     if active_wifi_session ~= session then return end
     active_wifi_session = nil
@@ -312,6 +322,15 @@ function AutoWifi:whenConnected(callback)
     .. " has_wifi_restore=" .. tostring(Device:hasWifiRestore())
     .. " pending_connection=" .. tostring(NetworkMgr.pending_connection))
   if wifi_on or can_restore then
+    -- Wi-Fi that's on because withWifi turned it on in the background, e.g.
+    -- for "Enable wifi on demand", looks no different from Wi-Fi the user
+    -- turned on, so don't turn it off afterwards. Unless it's on for an earlier
+    -- request of theirs, which turned it on and so turns it off again.
+    local session = active_wifi_session
+    if wifi_on and session and not session.force and not session.closing then
+      logger.info(self.label .. ": whenConnected - Wi-Fi on for a background update, leaving it on afterwards")
+      session.keep_on = true
+    end
     if can_restore then
       -- Restoring takes a while (about 10 seconds on a Kindle), so say
       -- something's happening rather than leave the tap looking ignored.

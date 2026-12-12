@@ -988,7 +988,7 @@ describe("SyncEngine pending updates", function()
       openBook()
       assert.is_true(engine.state.process_page_turns)
       goOffline()
-      -- As opening the status menu offline does.
+      -- As a lookup that fails offline does.
       engine.cache:cacheUserBook()
       assert.is_nil(engine.state.book_status.status_id)
 
@@ -1001,6 +1001,30 @@ describe("SyncEngine pending updates", function()
 
       assert.are.same({ 150 }, pagesSent())
       assert.is_nil(pending(settings))
+    end)
+
+    it("keeps the known status when the status menu is opened offline", function()
+      goOnline()
+      openBook()
+      local status_id = engine.state.book_status.status_id
+      assert.is_not_nil(status_id)
+      goOffline()
+      calls.findUserBook = {}
+
+      engine.cache:refreshUserBook()
+
+      assert.are.equal(status_id, engine.state.book_status.status_id)
+      assert.are.same({}, calls.findUserBook)
+    end)
+
+    it("looks the status up again when the status menu is opened online", function()
+      goOnline()
+      openBook()
+      calls.findUserBook = {}
+
+      engine.cache:refreshUserBook()
+
+      assert.are.equal(1, #calls.findUserBook)
     end)
 
     it("doesn't queue the closing position of a book removed through the menu", function()

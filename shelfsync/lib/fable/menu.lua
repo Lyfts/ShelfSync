@@ -113,7 +113,7 @@ function FableMenu:getSubMenuItems(book_view)
         return self:isActive() and self.settings:bookLinked()
       end,
       sub_item_table_func = function()
-        self.cache:cacheUserBook()
+        self.cache:refreshUserBook()
 
         return self:getStatusSubMenuItems()
       end,
