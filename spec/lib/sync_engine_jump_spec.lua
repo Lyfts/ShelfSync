@@ -31,7 +31,7 @@ local function goOffline()
 end
 
 describe("SyncEngine jumps", function()
-  local ui, settings, engine, current_page, sent, reflowable
+  local ui, settings, engine, current_page, sent, reflowable, remote_progress
 
   -- A location as ReaderLink saves it: the view context of a fixed-layout
   -- document, or the xpointer of a reflowable one (here, its page number).
@@ -86,6 +86,8 @@ describe("SyncEngine jumps", function()
       ui = ui, view = {}, state = state,
     }
     cache.provider, cache.wifi = new_engine.provider, wifi
+    -- Goodreads has none to read, unlike other providers.
+    new_engine.provider.getRemoteProgress = function() return remote_progress end
     new_engine:initializePageUpdate()
     return new_engine
   end
@@ -167,6 +169,7 @@ describe("SyncEngine jumps", function()
     goOnline()
     sent = {}
     reflowable = false
+    remote_progress = 0
     ui = {
       document = {
         file = FILE,
@@ -322,6 +325,83 @@ describe("SyncEngine jumps", function()
 
       assert.are.equal(25, queuedProgress())
     end)
+
+    it("sends the page reached before the book's status is known, not the one it was opened at", function()
+      settings:updateSetting(SETTING.SHARED.SYNC_ON_OPEN, true)
+      goOffline()
+      openBook(60)
+      turnTo(61)
+      turnTo(120)
+      -- Until the lookup made on opening has given up.
+      UIManager:_runUntilIdle()
+      assert.is_falsy(engine.state.read_cache_started)
+
+      goOnline()
+      engine:onNetworkConnected()
+      UIManager:_runUntil(mocks.Clock.now + 5)
+      assert.are.same({ 40 }, sent)
+    end)
+
+    it("sends the page reached before the book's status is known when updated with a gesture", function()
+      settings:updateSetting(SETTING.SHARED.SYNC_ON_OPEN, false)
+      goOffline()
+      openBook(60)
+      turnTo(120)
+      goOnline()
+      engine:onUpdateProgress(nil, true)
+      UIManager:_runUntil(mocks.Clock.now + 1)
+      assert.are.same({ 40 }, sent)
+    end)
+
+    it("doesn't send a jump made before the book's status is known, but sends the next page turned", function()
+      settings:updateSetting(SETTING.SHARED.SYNC_ON_OPEN, true)
+      goOffline()
+      openBook(60)
+      turnTo(75)
+      jumpTo(231)
+      UIManager:_runUntilIdle()
+      goOnline()
+      engine:onNetworkConnected()
+      UIManager:_runUntil(mocks.Clock.now + 5)
+      assert.are.same({}, sent)
+
+      turnTo(232)
+      assert.are.same({ 77 }, sent)
+    end)
+
+    for _, sync_on_open in ipairs({ true, false }) do
+      local suffix = ", with sync on open " .. (sync_on_open and "on" or "off")
+
+      -- Reads from page 61 to `page` with the provider off, then turns it on,
+      -- with the remote progress at `remote` by then.
+      local function readWithProviderOff(page, remote)
+        settings:updateSetting(SETTING.SHARED.SYNC_ON_OPEN, sync_on_open)
+        openBook(60)
+        turnTo(61)
+        assert.are.same({ 20 }, sent)
+        settings:setProviderEnabled(false)
+        engine:onSettingsChanged(SETTING.PROVIDER_ENABLED, false)
+        turnTo(page)
+        remote_progress = remote
+        settings:setProviderEnabled(true)
+        engine:onSettingsChanged(SETTING.PROVIDER_ENABLED, true)
+        UIManager:_runUntil(mocks.Clock.now + 5)
+      end
+
+      it("sends an interval crossed while the provider was off at the next page turn" .. suffix, function()
+        readWithProviderOff(92, 20)
+        assert.are.same({ 20 }, sent)
+        turnTo(93)
+        assert.are.same({ 20, 31 }, sent)
+      end)
+
+      it("keeps an interval crossed while the provider was off until it passes the remote progress" .. suffix, function()
+        readWithProviderOff(91, 31)
+        assert.are.same({ 20 }, sent)
+        turnTo(93)
+        assert.are.same({ 20, 31 }, sent)
+      end)
+    end
 
     it("takes a page turned after a jump as read", function()
       goOffline()

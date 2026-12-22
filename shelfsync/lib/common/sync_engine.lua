@@ -948,7 +948,8 @@ end
 
 function SyncEngine:updatePageNow(callback, value, update_type)
   if not value then
-    value, update_type = self:_progressValue(self.state.page)
+    -- Not state.page, which page turns don't move until the status is known.
+    value, update_type = self:_progressValue(self.ui:getCurrentPage())
   end
   self:_handlePageUpdate(self.ui.document.file, value, true, callback, update_type)
 end
@@ -1598,7 +1599,14 @@ function SyncEngine:startReadCache()
           -- remote-behind guards mean this quietly no-ops if there's nothing
           -- new to push; subsequent page turns fall back to the usual
           -- periodic/threshold sync pattern.
-          self:pageUpdateEvent(self.state.page, self.state.jump_origin ~= nil)
+          --
+          -- Pages turned before the book's status was known (e.g. offline)
+          -- only moved tracked_page, so the first update takes that. Later
+          -- ones, and a jump (which isn't sent), keep state.page: moving it
+          -- here could hide an interval crossed since the last update.
+          local jumped = self.state.jump_origin ~= nil
+          local first_update = self.state.last_page == nil
+          self:pageUpdateEvent(first_update and not jumped and self.state.tracked_page or self.state.page, jumped)
         end
       end
 
