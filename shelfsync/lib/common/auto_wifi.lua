@@ -280,6 +280,14 @@ function AutoWifi:turnedWifiOn()
   return active_wifi_session ~= nil
 end
 
+-- What the user asked for is done, and its result shown. That goes by itself
+-- now (see StatusMessage.done, also for `keep_menu`), unless Wi-Fi was turned
+-- on for it: then turning it off again is still to be shown.
+function AutoWifi:requestDone(keep_menu)
+  if active_wifi_session and active_wifi_session.force then return end
+  StatusMessage.done(keep_menu)
+end
+
 function AutoWifi:wifiDisableSilent(callback)
   NetworkMgr:turnOffWifi(function()
     -- explicitly disable wifi was on

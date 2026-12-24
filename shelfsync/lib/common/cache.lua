@@ -91,6 +91,12 @@ function Cache:onReading(filename, report)
   if self.on_reading then self.on_reading(filename, report) end
 end
 
+-- Ends a change the user asked for, once its result's been shown. Queued, so
+-- it comes after the position onReading sends.
+function Cache:finishRequest()
+  self:serializeUpdate(function() self.wifi:requestDone() end)
+end
+
 -- Why the provider's last request didn't get through, worded for the user
 -- (e.g. Goodreads' bot check), if it can tell.
 function Cache:failureReason()
@@ -124,6 +130,7 @@ function Cache:queueBookStatus(filename, status, callback, interactive)
     if callback then callback(saved, wifi_error or (not saved and self:failureReason()) or nil) end
     -- After the result's been shown, as it's reported under it.
     if saved and status == STATUS.READING then self:onReading(filename, interactive and "after" or nil) end
+    if interactive then self:finishRequest() end
   end, interactive)
 end
 
@@ -164,6 +171,7 @@ function Cache:queueBookRemoval(filename, callback, interactive)
       end
     end
     if callback then callback(removed, wifi_error or (not removed and self:failureReason()) or nil) end
+    if interactive then self:finishRequest() end
   end, interactive)
 end
 
@@ -198,6 +206,7 @@ function Cache:queueReadingIfNoStatus(filename, callback)
       callback("found")
       -- After the result's been shown, as it's reported under it.
       if status.status_id == STATUS.READING then self:onReading(filename, "after") end
+      self:finishRequest()
       return
     end
     StatusMessage.step(self.wifi.label, _("Updating status…"))
@@ -205,6 +214,7 @@ function Cache:queueReadingIfNoStatus(filename, callback)
     logger.info(self.settings.sidecar_key .. ": marked Currently Reading from the menu, saved=" .. tostring(saved))
     callback(saved and "marked" or false, not saved and self:failureReason() or nil)
     if saved then self:onReading(filename, "after") end
+    self:finishRequest()
   end, true)
 end
 

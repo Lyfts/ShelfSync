@@ -955,13 +955,17 @@ end
 --
 -- `report` says how it went on screen (see StatusMessage): "after" under the
 -- status change's result, only if something's sent; "always" for a book
--- that was already Currently Reading, saying so even if nothing's sent.
+-- that was already Currently Reading, saying so even if nothing's sent. That's
+-- for opening "Update status", so the menu's only closed afterwards if the
+-- position was sent. Otherwise it's left open to choose another status from,
+-- which would be impossible if each time it was opened it closed again.
 function SyncEngine:sendProgressNow(filename, report)
   if not (self.ui.document and self.ui.document.file == filename) then return end
   if not (self:isActive() and self.settings:syncEnabled()) then return end
   if report == "always" then
     StatusMessage.result(self.label, _("Already marked as %s"):format(
       self.constants.STATUS_NAME[self.constants.STATUS.READING]))
+    self.wifi:requestDone(true)
   end
   local book = self:_syncedBook(filename)
   -- state.page isn't kept while page turns aren't processed (e.g. the book
@@ -984,6 +988,7 @@ function SyncEngine:sendProgressNow(filename, report)
       StatusMessage.resultAfter(self.label, remote and value < remote
         and _("Reading progress there is already ahead (here: %s), not sent."):format(shown(value))
         or _("Reading progress is up to date (%s)."):format(shown(value)))
+      self.wifi:requestDone(true)
     end
     return
   end
@@ -995,6 +1000,8 @@ function SyncEngine:sendProgressNow(filename, report)
   self:_handlePageUpdate(filename, value, true, function(result, reason)
     if result then
       StatusMessage.resultAfter(self.label, _("Reading progress updated to %s."):format(shown(value)))
+      -- Otherwise the status change this follows does that.
+      if report == "always" then self.wifi:requestDone() end
     else
       logger.warn(self.label .. ": progress not sent: " .. tostring(reason))
       StatusMessage.resultAfter(self.label, _("Reading progress could not be sent")

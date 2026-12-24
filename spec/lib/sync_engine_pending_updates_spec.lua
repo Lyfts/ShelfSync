@@ -33,6 +33,7 @@ package.loaded["shelfsync/lib/common/ui/journal_dialog"] = package.loaded["shelf
 package.loaded["shelfsync/lib/common/ui/search_dialog"] = package.loaded["shelfsync/lib/common/ui/search_dialog"] or {}
 local DialogManager = require("shelfsync/lib/common/ui/dialog_manager")
 local StatusMenu = require("shelfsync/lib/common/status_menu")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 local HARDCOVER_CONST = require("shelfsync/lib/hardcover/constants")
 local GoodreadsProvider = require("shelfsync/lib/goodreads/provider")
 local GoodreadsSettings = require("shelfsync/lib/goodreads/settings")
@@ -1501,6 +1502,218 @@ describe("SyncEngine pending updates", function()
       end
       assert.are.equal(STATUS.FINISHED, remote.status_id)
       assert.is_false(NetworkMgr:isWifiOn())
+    end)
+
+    describe("once what was asked for from the menu is done", function()
+      local original_close, original_broadcast, on_screen, menu_closed_at
+      local FINISHED_NAME = HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED]
+      local READING_NAME = HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+
+      -- Closes messages as KOReader does: whether they're tapped, replaced or
+      -- closed by the plugin, dismiss_callback is called.
+      before_each(function()
+        original_close, original_broadcast = UIManager.close, UIManager.broadcastEvent
+        on_screen, menu_closed_at = nil, nil
+        goOnline()
+        openBook()
+        UIManager:_runUntilIdle()
+        engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, false)
+        UIManager.show = function(_, widget)
+          assert.is_nil(on_screen)
+          on_screen = widget
+          widget.shown_at = mocks.Clock.now
+        end
+        UIManager.close = function(_, widget)
+          if widget.dismiss_callback then widget.dismiss_callback() end
+          if on_screen == widget then on_screen = nil end
+        end
+        UIManager.broadcastEvent = function(self, event)
+          if event.name == "CloseReaderMenu" then menu_closed_at = mocks.Clock.now end
+          return original_broadcast(self, event)
+        end
+      end)
+
+      after_each(function()
+        if on_screen then UIManager:close(on_screen) end
+        UIManager.close, UIManager.broadcastEvent = original_close, original_broadcast
+      end)
+
+      local function choose(name)
+        for _, item in ipairs(realMenu():getStatusSubMenuItems()) do
+          if item.text and item.text:match("^%S+ (.*)$") == name then
+            return item.callback({ updateItems = function() end })
+          end
+        end
+        error(name .. " menu item not found")
+      end
+
+      -- Runs until the message ending with `text` is shown.
+      local function runUntilShown(text)
+        for _ = 1, 600 do
+          if on_screen and on_screen.text:sub(-#text) == text then return on_screen end
+          UIManager:_runUntil(mocks.Clock.now + 0.1)
+        end
+        error("not shown: " .. text .. ", but: " .. tostring(on_screen and on_screen.text))
+      end
+
+      -- That `message` is up for `seconds`, and then goes, with the menu
+      -- unless `keeps_menu` is set.
+      local function assertGoesAfter(message, seconds, keeps_menu)
+        UIManager:_runUntil(message.shown_at + seconds - 0.1)
+        assert.are.equal(message, on_screen)
+        assert.is_nil(menu_closed_at)
+
+        UIManager:_runUntil(message.shown_at + seconds)
+        assert.is_nil(on_screen)
+        if keeps_menu then
+          UIManager:_runUntilIdle()
+          assert.is_nil(menu_closed_at)
+        else
+          assert.are.equal(message.shown_at + seconds, menu_closed_at)
+        end
+      end
+
+      describe("with Wi-Fi turned on for it", function()
+        before_each(goOffline)
+
+        it("closes the message and KOReader's menu 2 seconds after Wi-Fi is off", function()
+          choose(FINISHED_NAME)
+          assertGoesAfter(runUntilShown("Wi-Fi turned off."), 2)
+        end)
+
+        it("closes KOReader's menu straight away if the message is tapped", function()
+          choose(FINISHED_NAME)
+          UIManager:close(runUntilShown("Wi-Fi turned off."))
+
+          assert.is_nil(on_screen)
+          assert.are.equal(mocks.Clock.now, menu_closed_at)
+        end)
+
+        it("leaves KOReader's menu open if another message replaces it", function()
+          choose(FINISHED_NAME)
+          runUntilShown("Wi-Fi turned off.")
+
+          StatusMessage.step("Hardcover", "Updating status…")
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Updating status…", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+
+        it("leaves the message up and KOReader's menu open if the status couldn't be set", function()
+          hooks.updateUserBook = function() return true end
+
+          choose(FINISHED_NAME)
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Book status could not be updated\n\nWi-Fi turned off.", on_screen.text)
+          assert.are.equal("notice-warning", on_screen.icon)
+          assert.is_nil(menu_closed_at)
+          assert.is_false(NetworkMgr:isWifiOn())
+
+          -- Nor is it closed once the message is tapped.
+          UIManager:close(on_screen)
+          assert.is_nil(menu_closed_at)
+        end)
+      end)
+
+      describe("with Wi-Fi already on", function()
+        after_each(function()
+          assert.is_true(NetworkMgr:isWifiOn())
+        end)
+
+        it("closes the result and KOReader's menu after 3 seconds", function()
+          choose(FINISHED_NAME)
+          assertGoesAfter(runUntilShown("Marked as " .. FINISHED_NAME), 3)
+        end)
+
+        it("closes them after a status is removed", function()
+          choose("Remove")
+          assertGoesAfter(runUntilShown("Book status removed"), 3)
+        end)
+
+        it("closes them once the position sent after the status has been", function()
+          remote.status_id = STATUS.FINISHED
+          engine.cache:cacheUserBook()
+          current_page = 150
+          local updatePage = api.updatePage
+          api.updatePage = function(...)
+            coroutine.yield(5)
+            return updatePage(...)
+          end
+
+          choose(READING_NAME)
+          local sending = runUntilShown("Sending reading progress (50%)…")
+          UIManager:_runUntil(sending.shown_at + 4.9)
+          assert.are.equal(sending, on_screen)
+
+          assertGoesAfter(runUntilShown("Reading progress updated to 50%."), 3)
+        end)
+
+        it("leaves the message up and KOReader's menu open if the status couldn't be set", function()
+          hooks.updateUserBook = function() return true end
+
+          choose(FINISHED_NAME)
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Book status could not be updated", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+
+        it("leaves them if the position couldn't be sent after the status", function()
+          remote.status_id = STATUS.FINISHED
+          engine.cache:cacheUserBook()
+          current_page = 150
+          hooks.updatePage = function() return true end
+
+          choose(READING_NAME)
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Marked as " .. READING_NAME
+            .. "\n\nReading progress could not be sent.", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+
+        it("closes them after opening \"Update status\" marks the book Currently Reading", function()
+          remote.id, remote.status_id = nil, nil
+
+          openStatusMenu()
+
+          assertGoesAfter(runUntilShown("Marked as " .. READING_NAME), 3)
+        end)
+
+        it("closes them after opening \"Update status\" sends the position", function()
+          current_page = 150
+
+          openStatusMenu()
+
+          assertGoesAfter(runUntilShown("Reading progress updated to 50%."), 3)
+        end)
+
+        it("only closes the message if opening \"Update status\" had no position to send", function()
+          current_page = 150
+          openStatusMenu()
+          UIManager:_runUntilIdle()
+          menu_closed_at = nil
+
+          -- Opened again, to choose another status.
+          openStatusMenu()
+
+          assertGoesAfter(runUntilShown("Reading progress is up to date (50%)."), 3, true)
+        end)
+
+        it("leaves them if the position couldn't be sent as \"Update status\" was opened", function()
+          current_page = 150
+          hooks.updatePage = function() return true end
+
+          openStatusMenu()
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Already marked as " .. READING_NAME
+            .. "\n\nReading progress could not be sent.", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+      end)
     end)
 
     it("doesn't mention Wi-Fi for a status chosen from the menu while it's on", function()
