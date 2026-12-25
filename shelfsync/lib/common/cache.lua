@@ -17,11 +17,15 @@ local provider_updates = {}
 -- "Enable wifi on demand" (see AutoWifi:whenConnected). If the device can't
 -- do that and the user declines to turn it on, or it doesn't connect,
 -- `callback` is still called in turn, with that as its error.
-function Cache:serializeUpdate(callback, interactive, _connected)
-  if interactive and not _connected and self.wifi.whenConnected then
-    self.wifi:whenConnected(function(declined)
-      -- Nothing's sent if declined, so that doesn't turn Wi-Fi on.
-      self:serializeUpdate(declined and function() callback(declined) end or callback, interactive and not declined, true)
+-- `_asked` is set once that's been settled: "connected" or "failed".
+function Cache:serializeUpdate(callback, interactive, _asked)
+  if interactive and not _asked and self.wifi.whenConnected then
+    self.wifi:whenConnected(function(wifi_error)
+      if wifi_error then
+        self:serializeUpdate(function() callback(wifi_error) end, false, "failed")
+      else
+        self:serializeUpdate(callback, true, "connected")
+      end
     end)
     return
   end
@@ -36,9 +40,7 @@ function Cache:serializeUpdate(callback, interactive, _connected)
   end
   local updates = { callback }
   provider_updates[key] = updates
-  -- A callback queued behind another returns before it runs. Hold one Wi-Fi
-  -- lease around the entire drain, including when a manual status starts it.
-  self.wifi:withWifi(function(_wifi_enabled, wifi_error)
+  local function drain(_wifi_enabled, wifi_error)
     if interactive then
       logger.info(key .. ": sending requested update, wifi_error=" .. tostring(wifi_error))
     end
@@ -49,7 +51,16 @@ function Cache:serializeUpdate(callback, interactive, _connected)
       end
     end
     provider_updates[key] = nil
-  end, interactive)
+  end
+  if _asked == "failed" then
+    -- Only reports that, sending nothing. withWifi could turn Wi-Fi on for it
+    -- with "Enable wifi on demand", just after the user declined or it failed.
+    drain(false)
+    return
+  end
+  -- A callback queued behind another returns before it runs. Hold one Wi-Fi
+  -- lease around the entire drain, including when a manual status starts it.
+  self.wifi:withWifi(drain, interactive)
 end
 
 -- Returns whether the provider accepted the new status. Once a finished

@@ -1997,6 +1997,46 @@ describe("SyncEngine pending updates", function()
       assert.are.same({ 150 }, pagesSent())
     end)
 
+    it("sends the same position again when the menu is opened after progress was set back on the site", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      current_page = 150
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      assert.are.equal(150, remote.progress_pages)
+      calls.updatePage, shown = {}, {}
+      remote.progress_pages = 60
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ 150 }, pagesSent())
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress updated to 50%.", shown[#shown])
+    end)
+
+    it("doesn't send the same position again when the menu is opened if it reads back rounded", function()
+      -- 51% of 30 pages is sent as page 15, which reads back as 50%.
+      settings:updateBookSetting(FILE, { pages = 30 })
+      remote.progress_pages = 2
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      current_page = 153
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      assert.are.equal(15, remote.progress_pages)
+      calls.updatePage, shown = {}, {}
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, pagesSent())
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress is up to date (51%).", shown[#shown])
+    end)
+
     it("doesn't send the position from the menu behind one sent while it waited its turn", function()
       goOnline()
       openBook()
@@ -2107,6 +2147,61 @@ describe("SyncEngine pending updates", function()
         assert.are.equal(STATUS.READING, remote.status_id)
         assert.are.equal("Book status could not be updated (Wi-Fi is off)", shown[#shown])
         assert.are.same({}, notified)
+      end)
+    end)
+
+    describe("when asked to turn Wi-Fi on as KOReader was already connecting", function()
+      local original_restore, original_turn_on, restores
+
+      before_each(function()
+        original_restore, original_turn_on = NetworkMgr.restoreWifiAsync, NetworkMgr.turnOnWifiAndWaitForConnection
+        restores = 0
+        NetworkMgr.restoreWifiAsync = function(...)
+          restores = restores + 1
+          return original_restore(...)
+        end
+        goOnline()
+        openBook()
+        engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, true)
+        goOffline()
+        NetworkMgr.pending_connection = true
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        assert.is_truthy(prompt, "expected a prompt to turn Wi-Fi on")
+        -- KOReader's given up on that by the time the prompt's answered, so
+        -- "Enable wifi on demand" could turn Wi-Fi on again.
+        NetworkMgr.pending_connection = false
+      end)
+
+      after_each(function()
+        NetworkMgr.restoreWifiAsync, NetworkMgr.turnOnWifiAndWaitForConnection = original_restore, original_turn_on
+      end)
+
+      local function assertOnlyReported(reason)
+        UIManager:_runUntilIdle()
+        assert.are.equal(0, restores)
+        assert.is_false(NetworkMgr:isWifiOn())
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.equal("Book status could not be updated (" .. reason .. ")", shown[#shown])
+      end
+
+      it("doesn't turn it on if that's declined", function()
+        prompt.cancel_callback()
+        assertOnlyReported("Wi-Fi is off")
+      end)
+
+      it("doesn't try again if it can't be turned on", function()
+        NetworkMgr.turnOnWifiAndWaitForConnection = function() return false end
+        prompt.ok_callback()
+        assertOnlyReported("Wi-Fi didn't connect")
+      end)
+
+      it("still sends a status chosen afterwards", function()
+        prompt.cancel_callback()
+        UIManager:_runUntilIdle()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        assert.are.equal(1, restores)
+        assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
       end)
     end)
 

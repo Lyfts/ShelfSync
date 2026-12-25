@@ -578,7 +578,12 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
       -- Sent, even if it's been cancelled since (e.g. by a suspend), so
       -- closing the book doesn't queue it again.
       if sameBook() then
-        self.state.synced_progress = { value = value, update_type = update_type, book_id = book_id, edition_id = edition_id }
+        self.state.synced_progress = {
+          value = value, update_type = update_type, book_id = book_id, edition_id = edition_id,
+          -- As read back, which may be rounded (e.g. to a page), to tell if
+          -- it's been changed on the site since (see sendProgressNow).
+          remote = self.provider:getRemoteProgress(result, update_type, filename),
+        }
         if self.state.unsent_progress == unsent or self.state.unsent_progress == earlier_unsent then
           self.state.unsent_progress = nil
         end
@@ -994,7 +999,8 @@ function SyncEngine:sendProgressNow(filename, report)
   -- it can't be read back (e.g. Goodreads), that's what was last sent, unless
   -- the book's been finished and is being read again. Elsewhere it may have
   -- been set back on the site since, so what was sent only counts as ahead if
-  -- that was while this waited for its turn.
+  -- that was while this waited for its turn, and as the same if what's there
+  -- hasn't changed since either.
   local earlier_synced = self.state.synced_progress
   local function progressThere()
     local remote = self.provider:getRemoteProgress(self.state.book_status, update_type)
@@ -1007,7 +1013,9 @@ function SyncEngine:sendProgressNow(filename, report)
     local synced_counts = synced and (synced ~= earlier_synced
       or self.provider.has_remote_progress == false and not synced.earlier_reading)
     if (remote and value < remote) or (synced_counts and value < synced.value) then return "ahead" end
-    if value == remote or (synced and value == synced.value) then return "same" end
+    local synced_there = synced_counts
+      or synced and not synced.earlier_reading and remote == synced.remote
+    if value == remote or (synced_there and value == synced.value) then return "same" end
   end
   local function notSent(there)
     logger.info(self.label .. ": Currently Reading, progress there is " .. there .. " (here " .. tostring(value) .. " " .. update_type .. "), not sent")
