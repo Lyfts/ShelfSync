@@ -231,6 +231,18 @@ function NetworkMgr:scheduleConnectivityCheck(callback)
   UIManager:scheduleIn(0.25, check, 1)
 end
 
+-- What KOReader does once the user agrees to turn Wi-Fi on: calls back when
+-- it's connected.
+function NetworkMgr:turnOnWifiAndWaitForConnection(callback)
+  log("[NetworkMgr] turnOnWifiAndWaitForConnection() called at t=" .. Clock.now)
+  self._wifi_on = true
+  UIManager:scheduleIn(CONNECT_DELAY, function()
+    self._connected = true
+    self._online = true
+    if callback then callback() end
+  end)
+end
+
 function NetworkMgr:turnOffWifi(cb)
   self._wifi_on = false
   self._connected = false

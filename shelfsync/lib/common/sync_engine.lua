@@ -25,6 +25,7 @@ local Notification = require("ui/widget/notification")
 local _t = require("shelfsync/lib/common/table_util")
 local Book = require("shelfsync/lib/common/book")
 local Scheduler = require("shelfsync/lib/common/scheduler")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 local throttle = require("shelfsync/lib/common/throttle")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
@@ -459,7 +460,9 @@ function SyncEngine:warnStatusMismatch(filename)
   return true
 end
 
-function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, update_type)
+-- `superseded`, if given, is called when it's the update's turn, and returns
+-- whether it's no longer to be sent (see sendProgressNow).
+function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, update_type, superseded)
   update_type = update_type or "percentage"
   self.page_update_pending = false
 
@@ -560,6 +563,10 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
       logger.info(self.label .. ": Local progress (" .. value .. " " .. update_type .. ") is behind progress sent since. Skipping auto-update.")
       return
     end
+    if superseded and superseded() then
+      if self.state.unsent_progress == unsent then self.state.unsent_progress = nil end
+      return
+    end
     -- Not sent at all, even if Wi-Fi connected without getting online.
     if wifi_error then
       queue()
@@ -571,7 +578,12 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
       -- Sent, even if it's been cancelled since (e.g. by a suspend), so
       -- closing the book doesn't queue it again.
       if sameBook() then
-        self.state.synced_progress = { value = value, update_type = update_type, book_id = book_id, edition_id = edition_id }
+        self.state.synced_progress = {
+          value = value, update_type = update_type, book_id = book_id, edition_id = edition_id,
+          -- As read back, which may be rounded (e.g. to a page), to tell if
+          -- it's been changed on the site since (see sendProgressNow).
+          remote = self.provider:getRemoteProgress(result, update_type, filename),
+        }
         if self.state.unsent_progress == unsent or self.state.unsent_progress == earlier_unsent then
           self.state.unsent_progress = nil
         end
@@ -944,6 +956,109 @@ function SyncEngine:_progressValue(page)
     return mapped_page, "pages"
   end
   return math.floor(decimal_percent * 100 + 0.5), "percentage"
+end
+
+-- Once the open book's been marked, or found, Currently Reading (see
+-- Cache:onReading), sends where it's been read to. Page turns before that
+-- weren't sent, as the book wasn't known to be being read there, and the
+-- next one may be a while. Called in turn with the status change, so this is
+-- sent right after it. Never sends less than what's already there.
+--
+-- `report` says how it went on screen (see StatusMessage): "after" under the
+-- status change's result, only if something's sent; "always" for a book
+-- that was already Currently Reading, saying so even if nothing's sent. That's
+-- for opening "Update status", so the menu's only closed afterwards if the
+-- position was sent. Otherwise it's left open to choose another status from,
+-- which would be impossible if each time it was opened it closed again.
+--
+-- If it's being sent and reported, returns a table whose `sent` is set once
+-- it has been.
+function SyncEngine:sendProgressNow(filename, report)
+  if not (self.ui.document and self.ui.document.file == filename) then return end
+  if not (self:isActive() and self.settings:syncEnabled()) then return end
+  if report == "always" then
+    StatusMessage.result(self.label, _("Already marked as %s"):format(
+      self.constants.STATUS_NAME[self.constants.STATUS.READING]))
+    self.wifi:requestDone(true)
+  end
+  local book = self:_syncedBook(filename)
+  -- state.page isn't kept while page turns aren't processed (e.g. the book
+  -- was opened offline), and the jump rule is the same as on closing.
+  local page = self:_readingPage(self.ui:getCurrentPage() or self.state.page)
+  if not (book and page) then return end
+  local value, update_type = self:_progressValue(page)
+  if not value or value <= 0 then return end
+  local function shown(progress)
+    return update_type == "pages" and _("page %s"):format(tostring(progress))
+      or ("%s%%"):format(tostring(progress))
+  end
+  -- e.g. LibraryThing, which only takes the end of the book.
+  if not self.provider:sendsProgress(value, update_type, filename) then return end
+
+  -- Whether what's there is "ahead" of this or the "same", if either. Where
+  -- it can't be read back (e.g. Goodreads), that's what was last sent, unless
+  -- the book's been finished and is being read again. Elsewhere it may have
+  -- been set back on the site since, so what was sent only counts as ahead if
+  -- that was while this waited for its turn, and as the same if what's there
+  -- hasn't changed since either.
+  local earlier_synced = self.state.synced_progress
+  local function progressThere()
+    local remote = self.provider:getRemoteProgress(self.state.book_status, update_type)
+    local synced = self.state.synced_progress
+    if synced and not (synced.update_type == update_type
+        and tostring(synced.book_id) == tostring(book.book_id)
+        and tostring(synced.edition_id) == tostring(book.edition_id)) then
+      synced = nil
+    end
+    local synced_counts = synced and (synced ~= earlier_synced
+      or self.provider.has_remote_progress == false and not synced.earlier_reading)
+    if (remote and value < remote) or (synced_counts and value < synced.value) then return "ahead" end
+    local synced_there = synced_counts
+      or synced and not synced.earlier_reading and remote == synced.remote
+    if value == remote or (synced_there and value == synced.value) then return "same" end
+  end
+  local function notSent(there)
+    logger.info(self.label .. ": Currently Reading, progress there is " .. there .. " (here " .. tostring(value) .. " " .. update_type .. "), not sent")
+    if report then
+      StatusMessage.resultAfter(self.label, there == "ahead"
+        and _("Reading progress there is already ahead (here: %s), not sent."):format(shown(value))
+        or _("Reading progress is up to date (%s)."):format(shown(value)))
+    end
+    if report == "always" then self.wifi:requestDone(true) end
+  end
+  -- Checked again when it's sent, as an earlier update may have been waiting.
+  local function superseded()
+    local there = progressThere()
+    if there then notSent(there) end
+    return there ~= nil
+  end
+
+  local there = progressThere()
+  if there then
+    -- After a status change, only what's sent is reported.
+    if report == "after" then report = nil end
+    return notSent(there)
+  end
+  logger.info(self.label .. ": Currently Reading, sending progress " .. tostring(value) .. " " .. update_type)
+  if not report then
+    self:_handlePageUpdate(filename, value, true, nil, update_type, superseded)
+    return
+  end
+  local sending = {}
+  StatusMessage.stepAfter(self.label, _("Sending reading progress (%s)…"):format(shown(value)))
+  self:_handlePageUpdate(filename, value, true, function(result, reason)
+    if result then
+      sending.sent = true
+      StatusMessage.resultAfter(self.label, _("Reading progress updated to %s."):format(shown(value)))
+      -- Otherwise the status change this follows does that.
+      if report == "always" then self.wifi:requestDone() end
+    else
+      logger.warn(self.label .. ": progress not sent: " .. tostring(reason))
+      StatusMessage.resultAfter(self.label, _("Reading progress could not be sent")
+        .. (reason and (" (" .. tostring(reason) .. ")") or "") .. ".", true)
+    end
+  end, update_type, superseded)
+  return sending
 end
 
 function SyncEngine:updatePageNow(callback, value, update_type)
@@ -1505,7 +1620,8 @@ function SyncEngine:startReadCache()
                 return
               end
               self:registerHighlight()
-              logger.info(self.label .. ": startReadCache - cacheUserBook completed, status=" .. (self.state.book_status.status_id or "nil"))
+              logger.info(self.label .. ": startReadCache - cacheUserBook completed, status="
+                .. (self.state.book_status.status_id or "nil") .. (err and (", error=" .. tostring(err)) or ""))
               if err then
                 return fail(err)
               end

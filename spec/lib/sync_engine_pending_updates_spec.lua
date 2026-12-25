@@ -11,6 +11,7 @@
 
 local mocks = require("spec.support.koreader_mocks")
 local UIManager, NetworkMgr, ReaderUI = mocks.UIManager, mocks.NetworkMgr, mocks.ReaderUI
+local Device = require("device")
 
 local DocSettings = require("docsettings")
 local LuaSettings = require("luasettings")
@@ -26,6 +27,13 @@ package.loaded["ui/widget/spinwidget"] = package.loaded["ui/widget/spinwidget"] 
 package.loaded["shelfsync/lib/common/ui/update_double_spin_widget"] =
   package.loaded["shelfsync/lib/common/ui/update_double_spin_widget"] or {}
 local HardcoverMenu = require("shelfsync/lib/hardcover/menu")
+-- Only needed so DialogManager loads; these specs don't open them.
+package.loaded["apps/filemanager/filemanagerfilesearcher"] = package.loaded["apps/filemanager/filemanagerfilesearcher"] or {}
+package.loaded["shelfsync/lib/common/ui/journal_dialog"] = package.loaded["shelfsync/lib/common/ui/journal_dialog"] or {}
+package.loaded["shelfsync/lib/common/ui/search_dialog"] = package.loaded["shelfsync/lib/common/ui/search_dialog"] or {}
+local DialogManager = require("shelfsync/lib/common/ui/dialog_manager")
+local StatusMenu = require("shelfsync/lib/common/status_menu")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 local HARDCOVER_CONST = require("shelfsync/lib/hardcover/constants")
 local GoodreadsProvider = require("shelfsync/lib/goodreads/provider")
 local GoodreadsSettings = require("shelfsync/lib/goodreads/settings")
@@ -84,7 +92,7 @@ local function queue(settings, filename, progress, finished)
 end
 
 describe("SyncEngine pending updates", function()
-  local document, current_page, shown
+  local document, current_page, shown, notified, prompt
   local original_show
 
   local function newUi(doc)
@@ -126,6 +134,7 @@ describe("SyncEngine pending updates", function()
       ui = o.ui, view = {}, state = state,
     }
     cache.provider, cache.wifi = engine.provider, wifi
+    cache.on_reading = function(filename, report) return engine:sendProgressNow(filename, report) end
     engine:initializePageUpdate()
     return engine
   end
@@ -135,8 +144,14 @@ describe("SyncEngine pending updates", function()
     goOffline()
 
     shown = {}
+    notified = {}
+    prompt = nil
     original_show = UIManager.show
-    UIManager.show = function(_, widget) table.insert(shown, widget.text) end
+    UIManager.show = function(_, widget)
+      table.insert(shown, widget.text)
+      -- A question for the user (e.g. to turn Wi-Fi on), left for the test to answer.
+      if widget.ok_callback and widget.cancel_callback then prompt = widget end
+    end
     G_reader_settings.readSetting = function(_, key)
       if key == "end_document_action" then return "mark_read" end
     end
@@ -197,6 +212,13 @@ describe("SyncEngine pending updates", function()
         dialog_manager = {
           maybeConfirm = function(_, options) options.ok_callback() end,
           showError = function(_, text) table.insert(shown, text) end,
+          showStatusResult = function(_, saved, success_text, failure_text, wifi_error)
+            if saved then
+              table.insert(notified, success_text)
+            else
+              table.insert(shown, wifi_error and (failure_text .. " (" .. wifi_error .. ")") or failure_text)
+            end
+          end,
         },
       }
       for _, item in ipairs(menu:getStatusSubMenuItems()) do
@@ -210,6 +232,22 @@ describe("SyncEngine pending updates", function()
 
     local function removeBook()
       chooseFromMenu("Remove")
+    end
+
+    -- The provider's menu with the real DialogManager, so results are shown
+    -- in place of the steps before them, as on a device.
+    local function realMenu()
+      local dialog_manager = DialogManager:new { label = "Hardcover", settings = engine.settings }
+      dialog_manager.maybeConfirm = function(_, options) options.ok_callback() end
+      return HardcoverMenu:new {
+        api = api, cache = engine.cache, state = engine.state, ui = ui, settings = engine.settings,
+        plugin_settings = engine.settings, enabled = true, dialog_manager = dialog_manager,
+      }
+    end
+
+    -- Opens "Update status", as KOReader's menu does.
+    local function openStatusMenu()
+      return StatusMenu.subItems(realMenu(), HARDCOVER_CONST.STATUS_NAME)
     end
 
     local function pagesSent()
@@ -974,7 +1012,7 @@ describe("SyncEngine pending updates", function()
       openBook()
       assert.is_true(engine.state.process_page_turns)
       goOffline()
-      -- As opening the status menu offline does.
+      -- As a lookup that fails offline does.
       engine.cache:cacheUserBook()
       assert.is_nil(engine.state.book_status.status_id)
 
@@ -987,6 +1025,30 @@ describe("SyncEngine pending updates", function()
 
       assert.are.same({ 150 }, pagesSent())
       assert.is_nil(pending(settings))
+    end)
+
+    it("keeps the known status when the status menu is opened offline", function()
+      goOnline()
+      openBook()
+      local status_id = engine.state.book_status.status_id
+      assert.is_not_nil(status_id)
+      goOffline()
+      calls.findUserBook = {}
+
+      engine.cache:refreshUserBook()
+
+      assert.are.equal(status_id, engine.state.book_status.status_id)
+      assert.are.same({}, calls.findUserBook)
+    end)
+
+    it("looks the status up again when the status menu is opened online", function()
+      goOnline()
+      openBook()
+      calls.findUserBook = {}
+
+      engine.cache:refreshUserBook()
+
+      assert.are.equal(1, #calls.findUserBook)
     end)
 
     it("doesn't queue the closing position of a book removed through the menu", function()
@@ -1326,7 +1388,8 @@ describe("SyncEngine pending updates", function()
     it("drops pending updates when the book is removed through the menu, even if that fails", function()
       goOnline()
       openBook()
-      goOffline()
+      -- Wi-Fi's on, so it's tried without asking, but there's no connection.
+      NetworkMgr._connected = false
       ui.doc_settings:saveSetting("summary", { status = "complete" })
       queue(settings, FILE, 50, true)
 
@@ -1335,7 +1398,7 @@ describe("SyncEngine pending updates", function()
 
       assert.are.same({}, calls.removeRead)
       assert.are.equal(STATUS.READING, engine.state.book_status.status_id)
-      assert.are.same({ "Book status could not be removed" }, shown)
+      assert.are.same({ "Hardcover: Removing status…", "Book status could not be removed" }, shown)
       assert.is_nil(pending(settings))
 
       goOnline()
@@ -1367,14 +1430,779 @@ describe("SyncEngine pending updates", function()
     it("says when a status chosen from the menu couldn't be set", function()
       goOnline()
       openBook()
-      goOffline()
+      -- Wi-Fi's on, so it's tried without asking, but there's no connection.
+      NetworkMgr._connected = false
 
       chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
       UIManager:_runUntilIdle()
 
       assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
-      assert.are.same({ "Book status could not be updated" }, shown)
+      assert.are.same({ "Hardcover: Updating status…", "Book status could not be updated" }, shown)
+      assert.are.same({}, notified)
       assert.is_nil(pending(settings))
+    end)
+
+    it("says when a status chosen from the menu was set", function()
+      goOnline()
+      openBook()
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+
+      assert.are.equal(STATUS.FINISHED, remote.status_id)
+      assert.are.same({ "Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] }, notified)
+    end)
+
+    it("turns Wi-Fi on for a status chosen from the menu, and off again once it's set", function()
+      goOnline()
+      openBook()
+      goOffline()
+      -- Even without "Enable wifi on demand".
+      engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, false)
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+
+      assert.is_nil(prompt)
+      assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
+      assert.are.equal(STATUS.FINISHED, remote.status_id)
+      assert.are.same({ "Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] }, notified)
+      assert.is_false(NetworkMgr:isWifiOn())
+    end)
+
+    it("shows each step of a status chosen from the menu with Wi-Fi off, leaving each up until the next", function()
+      goOnline()
+      openBook()
+      goOffline()
+      engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, false)
+      local widgets = {}
+      UIManager.show = function(_, widget)
+        table.insert(widgets, widget)
+        table.insert(shown, widget.text)
+      end
+
+      local menu = realMenu()
+      for _, item in ipairs(menu:getStatusSubMenuItems()) do
+        if item.text and item.text:match("^%S+ (.*)$") == HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] then
+          item.callback({ updateItems = function() end })
+        end
+      end
+      UIManager:_runUntilIdle()
+
+      local marked = "Hardcover: Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED]
+      assert.are.same({
+        "Hardcover: Turning on Wi-Fi…",
+        "Hardcover: Updating status…",
+        marked,
+        marked .. "\n\nTurning off Wi-Fi…",
+        marked .. "\n\nWi-Fi turned off.",
+      }, shown)
+      for _, widget in ipairs(widgets) do
+        assert.is_nil(widget.timeout)
+      end
+      assert.are.equal(STATUS.FINISHED, remote.status_id)
+      assert.is_false(NetworkMgr:isWifiOn())
+    end)
+
+    describe("once what was asked for from the menu is done", function()
+      local original_close, original_broadcast, on_screen, menu_closed_at
+      local FINISHED_NAME = HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED]
+      local READING_NAME = HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+
+      -- Closes messages as KOReader does: whether they're tapped, replaced or
+      -- closed by the plugin, dismiss_callback is called.
+      before_each(function()
+        original_close, original_broadcast = UIManager.close, UIManager.broadcastEvent
+        on_screen, menu_closed_at = nil, nil
+        goOnline()
+        openBook()
+        UIManager:_runUntilIdle()
+        engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, false)
+        UIManager.show = function(_, widget)
+          assert.is_nil(on_screen)
+          on_screen = widget
+          widget.shown_at = mocks.Clock.now
+        end
+        UIManager.close = function(_, widget)
+          if widget.dismiss_callback then widget.dismiss_callback() end
+          if on_screen == widget then on_screen = nil end
+        end
+        UIManager.broadcastEvent = function(self, event)
+          if event.name == "CloseReaderMenu" then menu_closed_at = mocks.Clock.now end
+          return original_broadcast(self, event)
+        end
+      end)
+
+      after_each(function()
+        if on_screen then UIManager:close(on_screen) end
+        UIManager.close, UIManager.broadcastEvent = original_close, original_broadcast
+      end)
+
+      local function choose(name)
+        for _, item in ipairs(realMenu():getStatusSubMenuItems()) do
+          if item.text and item.text:match("^%S+ (.*)$") == name then
+            return item.callback({ updateItems = function() end })
+          end
+        end
+        error(name .. " menu item not found")
+      end
+
+      -- Runs until the message ending with `text` is shown.
+      local function runUntilShown(text)
+        for _ = 1, 600 do
+          if on_screen and on_screen.text:sub(-#text) == text then return on_screen end
+          UIManager:_runUntil(mocks.Clock.now + 0.1)
+        end
+        error("not shown: " .. text .. ", but: " .. tostring(on_screen and on_screen.text))
+      end
+
+      -- That `message` is up for `seconds`, and then goes, with the menu
+      -- unless `keeps_menu` is set.
+      local function assertGoesAfter(message, seconds, keeps_menu)
+        UIManager:_runUntil(message.shown_at + seconds - 0.1)
+        assert.are.equal(message, on_screen)
+        assert.is_nil(menu_closed_at)
+
+        UIManager:_runUntil(message.shown_at + seconds)
+        assert.is_nil(on_screen)
+        if keeps_menu then
+          UIManager:_runUntilIdle()
+          assert.is_nil(menu_closed_at)
+        else
+          assert.are.equal(message.shown_at + seconds, menu_closed_at)
+        end
+      end
+
+      describe("with Wi-Fi turned on for it", function()
+        before_each(goOffline)
+
+        it("closes the message and KOReader's menu 2 seconds after Wi-Fi is off", function()
+          choose(FINISHED_NAME)
+          assertGoesAfter(runUntilShown("Wi-Fi turned off."), 2)
+        end)
+
+        describe("by opening \"Update status\" when its status isn't known", function()
+          before_each(function() engine.state.book_status = {} end)
+
+          it("only closes the message if there was no position to send", function()
+            current_page = 1
+            openStatusMenu()
+            local message = runUntilShown("Wi-Fi turned off.")
+            assert.are.equal("Hardcover: Already marked as " .. READING_NAME .. "\n\nWi-Fi turned off.", message.text)
+            assertGoesAfter(message, 2, true)
+          end)
+
+          it("only closes the message if the book has another status", function()
+            remote.status_id = STATUS.TO_READ
+            openStatusMenu()
+            assertGoesAfter(runUntilShown("Wi-Fi turned off."), 2, true)
+          end)
+
+          it("closes KOReader's menu too once the position's been sent", function()
+            current_page = 150
+            openStatusMenu()
+            assertGoesAfter(runUntilShown("Wi-Fi turned off."), 2)
+            assert.are.equal(150, remote.progress_pages)
+          end)
+
+          it("closes KOReader's menu too once the book's been marked Currently Reading", function()
+            remote.id, remote.status_id = nil, nil
+            openStatusMenu()
+            assertGoesAfter(runUntilShown("Wi-Fi turned off."), 2)
+          end)
+        end)
+
+        it("closes KOReader's menu straight away if the message is tapped", function()
+          choose(FINISHED_NAME)
+          UIManager:close(runUntilShown("Wi-Fi turned off."))
+
+          assert.is_nil(on_screen)
+          assert.are.equal(mocks.Clock.now, menu_closed_at)
+        end)
+
+        it("leaves KOReader's menu open if another message replaces it", function()
+          choose(FINISHED_NAME)
+          runUntilShown("Wi-Fi turned off.")
+
+          StatusMessage.step("Hardcover", "Updating status…")
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Updating status…", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+
+        it("leaves the message up and KOReader's menu open if the status couldn't be set", function()
+          hooks.updateUserBook = function() return true end
+
+          choose(FINISHED_NAME)
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Book status could not be updated\n\nWi-Fi turned off.", on_screen.text)
+          assert.are.equal("notice-warning", on_screen.icon)
+          assert.is_nil(menu_closed_at)
+          assert.is_false(NetworkMgr:isWifiOn())
+
+          -- Nor is it closed once the message is tapped.
+          UIManager:close(on_screen)
+          assert.is_nil(menu_closed_at)
+        end)
+      end)
+
+      describe("with Wi-Fi already on", function()
+        after_each(function()
+          assert.is_true(NetworkMgr:isWifiOn())
+        end)
+
+        it("closes the result and KOReader's menu after 3 seconds", function()
+          choose(FINISHED_NAME)
+          assertGoesAfter(runUntilShown("Marked as " .. FINISHED_NAME), 3)
+        end)
+
+        it("closes them after a status is removed", function()
+          choose("Remove")
+          assertGoesAfter(runUntilShown("Book status removed"), 3)
+        end)
+
+        it("closes them once the position sent after the status has been", function()
+          remote.status_id = STATUS.FINISHED
+          engine.cache:cacheUserBook()
+          current_page = 150
+          local updatePage = api.updatePage
+          api.updatePage = function(...)
+            coroutine.yield(5)
+            return updatePage(...)
+          end
+
+          choose(READING_NAME)
+          local sending = runUntilShown("Sending reading progress (50%)…")
+          UIManager:_runUntil(sending.shown_at + 4.9)
+          assert.are.equal(sending, on_screen)
+
+          assertGoesAfter(runUntilShown("Reading progress updated to 50%."), 3)
+        end)
+
+        it("leaves the message up and KOReader's menu open if the status couldn't be set", function()
+          hooks.updateUserBook = function() return true end
+
+          choose(FINISHED_NAME)
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Book status could not be updated", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+
+        it("leaves them if the position couldn't be sent after the status", function()
+          remote.status_id = STATUS.FINISHED
+          engine.cache:cacheUserBook()
+          current_page = 150
+          hooks.updatePage = function() return true end
+
+          choose(READING_NAME)
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Marked as " .. READING_NAME
+            .. "\n\nReading progress could not be sent.", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+
+        it("closes them after opening \"Update status\" marks the book Currently Reading", function()
+          remote.id, remote.status_id = nil, nil
+
+          openStatusMenu()
+
+          assertGoesAfter(runUntilShown("Marked as " .. READING_NAME), 3)
+        end)
+
+        it("closes them after opening \"Update status\" sends the position", function()
+          current_page = 150
+
+          openStatusMenu()
+
+          assertGoesAfter(runUntilShown("Reading progress updated to 50%."), 3)
+        end)
+
+        it("only closes the message if opening \"Update status\" had no position to send", function()
+          current_page = 150
+          openStatusMenu()
+          UIManager:_runUntilIdle()
+          menu_closed_at = nil
+
+          -- Opened again, to choose another status.
+          openStatusMenu()
+
+          assertGoesAfter(runUntilShown("Reading progress is up to date (50%)."), 3, true)
+        end)
+
+        it("leaves them if the position couldn't be sent as \"Update status\" was opened", function()
+          current_page = 150
+          hooks.updatePage = function() return true end
+
+          openStatusMenu()
+          UIManager:_runUntilIdle()
+
+          assert.are.equal("Hardcover: Already marked as " .. READING_NAME
+            .. "\n\nReading progress could not be sent.", on_screen.text)
+          assert.is_nil(menu_closed_at)
+        end)
+      end)
+    end)
+
+    it("doesn't mention Wi-Fi for a status chosen from the menu while it's on", function()
+      goOnline()
+      openBook()
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ "Hardcover: Updating status…" }, shown)
+      assert.is_true(NetworkMgr:isWifiOn())
+    end)
+
+    describe("opening \"Update status\" with nothing ticked", function()
+      before_each(function()
+        engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, false)
+        -- Opened offline, so its status isn't known.
+        openBook()
+        UIManager:_runUntilIdle()
+        assert.are.same({}, engine.state.book_status)
+        calls.findUserBook, calls.updateUserBook = {}, {}
+        shown = {}
+      end)
+
+      it("turns Wi-Fi on and marks a book with no status Currently Reading, saying so at each step", function()
+        remote.id, remote.status_id = nil, nil
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        local marked = "Hardcover: Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        assert.are.same({ STATUS.READING }, calls.updateUserBook)
+        assert.are.equal(STATUS.READING, remote.status_id)
+        assert.are.equal(STATUS.READING, engine.state.book_status.status_id)
+        assert.are.same({
+          "Hardcover: Turning on Wi-Fi…",
+          "Hardcover: Checking status…",
+          "Hardcover: Updating status…",
+          marked,
+          marked .. "\n\nTurning off Wi-Fi…",
+          marked .. "\n\nWi-Fi turned off.",
+        }, shown)
+        assert.is_false(NetworkMgr:isWifiOn())
+      end)
+
+      it("sends where the book is once it's marked Currently Reading, before turning Wi-Fi off", function()
+        remote.id, remote.status_id = nil, nil
+        -- Pages turned while the status wasn't known aren't tracked.
+        current_page = 150
+        engine:onPageUpdate(150)
+        UIManager:_runUntil(mocks.Clock.now + 1)
+        assert.are.same({}, pagesSent())
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.equal(STATUS.READING, remote.status_id)
+        assert.are.same({ 150 }, pagesSent())
+        assert.are.equal(150, remote.progress_pages)
+        assert.is_false(NetworkMgr:isWifiOn())
+        local marked = "Hardcover: Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        local sent = marked .. "\n\nReading progress updated to 50%."
+        assert.are.same({
+          "Hardcover: Turning on Wi-Fi…",
+          "Hardcover: Checking status…",
+          "Hardcover: Updating status…",
+          marked,
+          marked .. "\n\nSending reading progress (50%)…",
+          sent,
+          sent .. "\n\nTurning off Wi-Fi…",
+          sent .. "\n\nWi-Fi turned off.",
+        }, shown)
+      end)
+
+      it("sends where the book is once it's found to be Currently Reading", function()
+        remote.status_id, remote.progress_pages = STATUS.READING, 20
+        current_page = 150
+        engine:onPageUpdate(150)
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.same({ 150 }, pagesSent())
+        assert.is_false(NetworkMgr:isWifiOn())
+        assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+          .. "\n\nReading progress updated to 50%.\n\nWi-Fi turned off.", shown[#shown])
+      end)
+
+      it("leaves a status the book already has, which wasn't known offline", function()
+        remote.status_id = STATUS.FINISHED
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.equal(STATUS.FINISHED, engine.state.book_status.status_id)
+        assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED], shown[3])
+        assert.is_false(NetworkMgr:isWifiOn())
+      end)
+
+      it("doesn't mark a book KOReader has marked finished", function()
+        remote.id, remote.status_id = nil, nil
+        ui.doc_settings:saveSetting("summary", { status = "complete" })
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, calls.findUserBook)
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.same({}, shown)
+      end)
+    end)
+
+    it("doesn't mark a book whose status was just removed Currently Reading again when the menu is opened", function()
+      goOnline()
+      openBook()
+      removeBook()
+      UIManager:_runUntilIdle()
+      assert.is_nil(remote.status_id)
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, calls.updateUserBook)
+      assert.is_nil(remote.status_id)
+    end)
+
+    it("sends where the book is when the menu is opened and it's already Currently Reading", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      calls.updatePage = {}
+      -- Read on without a page turn being sent.
+      current_page = 150
+      shown = {}
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      local already = "Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+      assert.are.same({}, calls.updateUserBook)
+      assert.are.same({ 150 }, pagesSent())
+      assert.are.same({
+        already,
+        already .. "\n\nSending reading progress (50%)…",
+        already .. "\n\nReading progress updated to 50%.",
+      }, shown)
+
+      -- Not again while it hasn't moved, but it says so.
+      shown = {}
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      assert.are.same({ 150 }, pagesSent())
+      assert.are.same({ already, already .. "\n\nReading progress is up to date (50%)." }, shown)
+    end)
+
+    it("says so when the position can't be sent as the menu is opened", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      current_page = 150
+      shown = {}
+      hooks.updatePage = function() return true end
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.equal(20, remote.progress_pages)
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress could not be sent.", shown[#shown])
+    end)
+
+    it("doesn't send less than what's there when the menu is opened", function()
+      goOnline()
+      remote.progress_pages = 200
+      openBook()
+      UIManager:_runUntilIdle()
+      calls.updatePage = {}
+      current_page = 150
+      shown = {}
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, pagesSent())
+      assert.are.equal(200, remote.progress_pages)
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress there is already ahead (here: 50%), not sent.", shown[#shown])
+    end)
+
+    describe("when the menu is opened and progress there can't be read back", function()
+      local already = "Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+
+      before_each(function()
+        goOnline()
+        openBook()
+        UIManager:_runUntilIdle()
+        -- As on Goodreads and Fable.
+        engine.provider.getRemoteProgress = function() return 0 end
+        engine.provider.has_remote_progress = false
+        current_page = 180
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+        assert.are.equal(180, remote.progress_pages)
+        calls.updatePage, shown = {}, {}
+        current_page = 150
+      end)
+
+      it("doesn't send less than was last sent", function()
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, pagesSent())
+        assert.are.equal(already .. "\n\nReading progress there is already ahead (here: 50%), not sent.", shown[#shown])
+      end)
+
+      it("still sends less when set by hand", function()
+        engine.state.page = current_page
+        engine:updatePageNow(function() end)
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 150 }, pagesSent())
+      end)
+
+      it("sends it when the book's being read again", function()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 150 }, pagesSent())
+      end)
+    end)
+
+    it("sends the position when the menu is opened after progress was set back on the site", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      current_page = 180
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      calls.updatePage = {}
+      remote.progress_pages = 100
+      current_page = 150
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ 150 }, pagesSent())
+    end)
+
+    it("sends the same position again when the menu is opened after progress was set back on the site", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      current_page = 150
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      assert.are.equal(150, remote.progress_pages)
+      calls.updatePage, shown = {}, {}
+      remote.progress_pages = 60
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ 150 }, pagesSent())
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress updated to 50%.", shown[#shown])
+    end)
+
+    it("doesn't send the same position again when the menu is opened if it reads back rounded", function()
+      -- 51% of 30 pages is sent as page 15, which reads back as 50%.
+      settings:updateBookSetting(FILE, { pages = 30 })
+      remote.progress_pages = 2
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      current_page = 153
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      assert.are.equal(15, remote.progress_pages)
+      calls.updatePage, shown = {}, {}
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, pagesSent())
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress is up to date (51%).", shown[#shown])
+    end)
+
+    it("doesn't send the position from the menu behind one sent while it waited its turn", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      calls.updatePage, shown = {}, {}
+      queue(settings, OTHER_FILE, 50)
+      hooks.updatePage = function()
+        -- While another book's is being sent, this one's is set by hand, and
+        -- then the menu's opened further back.
+        engine:updatePageNow(function() end, 80, "percentage")
+        current_page = 150
+        openStatusMenu()
+      end
+
+      engine:flushPendingUpdates()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ 150, 240 }, pagesSent())
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress there is already ahead (here: 50%), not sent.", shown[#shown])
+    end)
+
+    it("says nothing about progress when the menu is opened if the provider doesn't take it", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      calls.updatePage, shown = {}, {}
+      -- As on LibraryThing, before the end of the book.
+      engine.provider.sendsProgress = function() return false end
+      current_page = 150
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, pagesSent())
+      assert.are.same({ "Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING] }, shown)
+    end)
+
+    it("keeps the known status when a status chosen from the menu can't be set", function()
+      goOnline()
+      openBook()
+      assert.are.equal(STATUS.READING, engine.state.book_status.status_id)
+      hooks.updateUserBook = function() return true end
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
+      assert.are.equal(STATUS.READING, remote.status_id)
+      assert.are.equal(STATUS.READING, engine.state.book_status.status_id)
+    end)
+
+    it("doesn't change a known status when the menu is opened offline", function()
+      goOnline()
+      openBook()
+      goOffline()
+      calls.findUserBook = {}
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, calls.findUserBook)
+      assert.are.same({}, calls.updateUserBook)
+      assert.is_true(NetworkMgr._wifi_on == false)
+    end)
+
+    describe("on a device that can't turn Wi-Fi on by itself", function()
+      local original_has_wifi_restore
+
+      before_each(function()
+        original_has_wifi_restore = Device.hasWifiRestore
+        Device.hasWifiRestore = function() return false end
+      end)
+
+      after_each(function()
+        Device.hasWifiRestore = original_has_wifi_restore
+      end)
+
+      it("asks to turn Wi-Fi on for a status chosen from the menu, and sets it once connected", function()
+        goOnline()
+        openBook()
+        goOffline()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        assert.is_truthy(prompt, "expected a prompt to turn Wi-Fi on")
+        assert.are.same({}, calls.updateUserBook)
+
+        prompt.ok_callback()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
+        assert.are.equal(STATUS.FINISHED, remote.status_id)
+        assert.are.same({ "Marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED] }, notified)
+      end)
+
+      it("doesn't try to set a status chosen from the menu if turning Wi-Fi on is declined", function()
+        goOnline()
+        openBook()
+        goOffline()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        prompt.cancel_callback()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.equal(STATUS.READING, remote.status_id)
+        assert.are.equal("Book status could not be updated (Wi-Fi is off)", shown[#shown])
+        assert.are.same({}, notified)
+      end)
+    end)
+
+    describe("when asked to turn Wi-Fi on as KOReader was already connecting", function()
+      local original_restore, original_turn_on, restores
+
+      before_each(function()
+        original_restore, original_turn_on = NetworkMgr.restoreWifiAsync, NetworkMgr.turnOnWifiAndWaitForConnection
+        restores = 0
+        NetworkMgr.restoreWifiAsync = function(...)
+          restores = restores + 1
+          return original_restore(...)
+        end
+        goOnline()
+        openBook()
+        engine.settings:updateSetting(SETTING.SHARED.ENABLE_WIFI, true)
+        goOffline()
+        NetworkMgr.pending_connection = true
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        assert.is_truthy(prompt, "expected a prompt to turn Wi-Fi on")
+        -- KOReader's given up on that by the time the prompt's answered, so
+        -- "Enable wifi on demand" could turn Wi-Fi on again.
+        NetworkMgr.pending_connection = false
+      end)
+
+      after_each(function()
+        NetworkMgr.restoreWifiAsync, NetworkMgr.turnOnWifiAndWaitForConnection = original_restore, original_turn_on
+      end)
+
+      local function assertOnlyReported(reason)
+        UIManager:_runUntilIdle()
+        assert.are.equal(0, restores)
+        assert.is_false(NetworkMgr:isWifiOn())
+        assert.are.same({}, calls.updateUserBook)
+        assert.are.equal("Book status could not be updated (" .. reason .. ")", shown[#shown])
+      end
+
+      it("doesn't turn it on if that's declined", function()
+        prompt.cancel_callback()
+        assertOnlyReported("Wi-Fi is off")
+      end)
+
+      it("doesn't try again if it can't be turned on", function()
+        NetworkMgr.turnOnWifiAndWaitForConnection = function() return false end
+        prompt.ok_callback()
+        assertOnlyReported("Wi-Fi didn't connect")
+      end)
+
+      it("still sends a status chosen afterwards", function()
+        prompt.cancel_callback()
+        UIManager:_runUntilIdle()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        assert.are.equal(1, restores)
+        assert.are.same({ STATUS.FINISHED }, calls.updateUserBook)
+      end)
     end)
 
     it("refreshes the status menu once a status is set, unless another menu was opened in the meantime", function()

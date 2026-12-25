@@ -409,6 +409,34 @@ describe("Automatic Currently Reading after a status lookup", function()
       }
     end)
 
+    it("keeps the known status when looking it up again fails", function()
+      engine.state.book_status = { id = "1", book_id = "1", status_id = GOODREADS.STATUS.READING }
+      response = { 202, "challenge" }
+
+      local err = engine.cache:cacheUserBook()
+
+      assert.is_truthy(err)
+      assert.are.equal(GOODREADS.STATUS.READING, engine.state.book_status.status_id)
+    end)
+
+    it("doesn't keep another book's status when looking it up fails", function()
+      engine.state.book_status = { id = "2", book_id = "2", status_id = GOODREADS.STATUS.READING }
+      response = { 202, "challenge" }
+
+      engine.cache:cacheUserBook()
+
+      assert.is_nil(engine.state.book_status.status_id)
+    end)
+
+    it("replaces the known status with one looked up", function()
+      engine.state.book_status = { id = "1", book_id = "1", status_id = GOODREADS.STATUS.READING }
+      response = { 200, UNSHELVED_PAGE }
+
+      assert.is_nil(engine.cache:cacheUserBook())
+      assert.is_nil(engine.state.book_status.status_id)
+      assert.is_false(engine.state.book_status.shelved)
+    end)
+
     it("doesn't warn about a mismatch after ShelfSync marks the book as Read", function()
       local warnings = 0
       engine.dialog_manager = { confirm = function() warnings = warnings + 1 end }

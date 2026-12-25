@@ -375,4 +375,142 @@ describe("GoodreadsApi session cookies", function()
     assert.equals("token-for-fresh", requests[2].headers["X-CSRF-Token"])
     assert.equals("goodreads-session=secret; _session_id2=fresh", sent_cookies[2])
   end)
+
+  it("reports a rejected cookie when a page ends up on the sign-in page", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 302, headers = { location = "https://www.goodreads.com/user/sign_in" } }
+    responses[2] = {
+      code = 200,
+      body = '<form action="/user/sign_in"><input name="email" /></form>',
+      headers = {},
+    }
+
+    local _, _, _, err = api:request("https://www.goodreads.com/book/show/1")
+
+    assert.equals("Unauthorized", err)
+    assert.stub(api.notifyAuthFailure).was_called(1)
+  end)
+
+  it("doesn't mistake a search for \"signin\" for the sign-in page", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 200, body = "results", headers = {} }
+
+    local code, _, _, err = api:request("https://www.goodreads.com/search?q=signing")
+
+    assert.equals(200, code)
+    assert.is_nil(err)
+    assert.stub(api.notifyAuthFailure).was_not_called()
+  end)
+
+  it("reports a rejected cookie instead of updating a shelf from the signed-out homepage", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = {
+      code = 200,
+      body = '<meta name="csrf-token" content="anon" /><a href="/user/sign_in">Sign in</a>',
+      headers = {},
+    }
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.is_nil(result)
+    assert.equals(1, #requests)
+    assert.stub(api.notifyAuthFailure).was_called(1)
+  end)
+
+  local homepage = {
+    code = 200,
+    body = '<meta name="csrf-token" content="token" /><a href="/user/show/1">Me</a>',
+    headers = {},
+  }
+  local bot_check = { code = 202, body = "challenge", headers = { ["x-amzn-waf-action"] = "challenge" } }
+
+  it("takes a shelf Goodreads accepted as set when reading it back hits the bot check", function()
+    responses[1] = homepage
+    responses[2] = { code = 200, body = "ok", headers = {} }
+    responses[3] = bot_check
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.equals(3, #requests)
+    assert.equals(2, result.status_id)
+    assert.equals("286957", result.book_id)
+    assert.equals("currently-reading", result.shelf)
+  end)
+
+  it("doesn't take a shelf as set when the change itself hit the bot check", function()
+    responses[1] = homepage
+    responses[2] = bot_check
+    responses[3] = bot_check
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.is_nil(result)
+    assert.equals(2, #requests)
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  describe("when the session expires between the homepage and the change", function()
+    before_each(function()
+      stub(api, "notifyAuthFailure")
+      responses[1] = homepage
+      responses[2] = {
+        code = 200,
+        body = '<form action="/user/sign_in"><input name="email" /></form>',
+        headers = {},
+      }
+      responses[3] = bot_check
+    end)
+
+    after_each(function()
+      assert.equals(2, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+
+    it("doesn't take a shelf as set", function()
+      assert.is_nil(api:updateUserBook("286957", 3))
+    end)
+
+    it("doesn't take progress as sent", function()
+      assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    end)
+
+    it("doesn't take a book as removed", function()
+      assert.is_nil(api:removeRead("286957"))
+    end)
+  end)
+
+  it("says Goodreads didn't answer when a request times out", function()
+    responses[1] = { code = "timeout", body = "", headers = {} }
+
+    assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    assert.matches("didn't answer", api:lastFailureReason())
+  end)
+
+  it("doesn't take progress stopped by the bot check as sent", function()
+    responses[1] = homepage
+    responses[2] = bot_check
+
+    local result = api:updateProgress("286957", 33, "percent")
+
+    assert.is_nil(result)
+    assert.equals(2, #requests)
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  it("says the bot check stopped a write that couldn't get a CSRF token", function()
+    responses[1] = bot_check
+
+    assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  it("has no failure reason once a request gets through", function()
+    responses[1] = bot_check
+    api:updateProgress("286957", 33, "percent")
+    responses[2] = homepage
+
+    api:refreshSession()
+
+    assert.is_nil(api:lastFailureReason())
+  end)
 end)

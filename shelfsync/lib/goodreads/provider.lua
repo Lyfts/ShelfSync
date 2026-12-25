@@ -95,7 +95,7 @@ function Goodreads:pushProgress(_current_read, value, update_type, filename)
 
   local result = self.api:updateProgress(book_id, value, update_type)
   if not result then
-    return nil
+    return nil, self.api:lastFailureReason()
   end
   -- The write went through even if reading the book page back failed, so
   -- keep the status already known rather than replacing it with nothing.
