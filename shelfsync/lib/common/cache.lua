@@ -15,12 +15,13 @@ local provider_updates = {}
 -- `interactive` is set for a change the user asked for from a menu: Wi-Fi
 -- is turned on for it if needed, and off again once it's done, even without
 -- "Enable wifi on demand" (see AutoWifi:whenConnected). If the device can't
--- do that and the user declines to turn it on, `callback` is still called
--- in turn, with that as its error.
+-- do that and the user declines to turn it on, or it doesn't connect,
+-- `callback` is still called in turn, with that as its error.
 function Cache:serializeUpdate(callback, interactive, _connected)
   if interactive and not _connected and self.wifi.whenConnected then
     self.wifi:whenConnected(function(declined)
-      self:serializeUpdate(declined and function() callback(declined) end or callback, interactive, true)
+      -- Nothing's sent if declined, so that doesn't turn Wi-Fi on.
+      self:serializeUpdate(declined and function() callback(declined) end or callback, interactive and not declined, true)
     end)
     return
   end
@@ -68,6 +69,12 @@ function Cache:updateBookStatus(filename, status, ...)
   -- that was known: forgetting it would stop progress being sent, and leave
   -- nothing ticked in "Update status".
   if linked and result then
+    -- Reading it again: what was sent last time doesn't count as ahead (see
+    -- SyncEngine:sendProgressNow).
+    if status == STATUS.READING and self.state.book_status.status_id == STATUS.FINISHED
+        and self.state.synced_progress then
+      self.state.synced_progress.earlier_reading = true
+    end
     self.state.removed_book_id = nil
     self.state.book_status = result
     self.state.locally_finished_book_id = status == STATUS.FINISHED
@@ -86,15 +93,18 @@ end
 -- The book's just been marked, or found to be, Currently Reading: lets the
 -- engine send where it's been read to (SyncEngine:sendProgressNow), queued
 -- behind the update that's running, so it goes out on the same connection.
--- `report` is sendProgressNow's.
+-- `report` and what's returned are sendProgressNow's.
 function Cache:onReading(filename, report)
-  if self.on_reading then self.on_reading(filename, report) end
+  return self.on_reading and self.on_reading(filename, report)
 end
 
 -- Ends a change the user asked for, once its result's been shown. Queued, so
--- it comes after the position onReading sends.
-function Cache:finishRequest()
-  self:serializeUpdate(function() self.wifi:requestDone() end)
+-- it comes after the position onReading sends. If nothing was changed, only
+-- maybe the position sent, `sending` is what onReading returned (or an empty
+-- table): the menu's then left open, to choose another status from, unless
+-- the position was sent.
+function Cache:finishRequest(sending)
+  self:serializeUpdate(function() self.wifi:requestDone(sending ~= nil and not sending.sent) end)
 end
 
 -- Why the provider's last request didn't get through, worded for the user
@@ -205,8 +215,8 @@ function Cache:queueReadingIfNoStatus(filename, callback)
       self.state.locally_finished_book_id = nil
       callback("found")
       -- After the result's been shown, as it's reported under it.
-      if status.status_id == STATUS.READING then self:onReading(filename, "after") end
-      self:finishRequest()
+      local sending = status.status_id == STATUS.READING and self:onReading(filename, "after")
+      self:finishRequest(sending or {})
       return
     end
     StatusMessage.step(self.wifi.label, _("Updating status…"))

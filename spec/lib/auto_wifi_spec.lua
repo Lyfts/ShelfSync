@@ -3,6 +3,7 @@ local UIManager, NetworkMgr, Clock = mocks.UIManager, mocks.NetworkMgr, mocks.Cl
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
 local AutoWifi = require("shelfsync/lib/common/auto_wifi")
+local Device = require("device")
 
 describe("AutoWifi operation lifetime", function()
   before_each(function()
@@ -165,6 +166,99 @@ describe("AutoWifi operation lifetime", function()
 
       assert.is_true(sent)
       assert.is_true(NetworkMgr:isWifiOn())
+    end)
+
+    it("turns Wi-Fi off if the background update's connection never became usable", function()
+      NetworkMgr._never_online = true
+      local wifi = newWifi()
+      wifi:withWifi(function() end)
+      UIManager:_runUntil(3)
+
+      local err
+      wifi:whenConnected(function()
+        wifi:withWifi(function(_, wifi_error) err = wifi_error end, true)
+      end)
+      UIManager:_runUntil(46)
+
+      assert.are.equal("timed out", err)
+      assert.is_false(NetworkMgr:isWifiOn())
+    end)
+  end)
+
+  describe("asking to turn Wi-Fi on", function()
+    local original_has_wifi_restore, original_turn_on, original_show
+    local prompt, results
+
+    before_each(function()
+      original_has_wifi_restore, original_turn_on, original_show =
+        Device.hasWifiRestore, NetworkMgr.turnOnWifiAndWaitForConnection, UIManager.show
+      Device.hasWifiRestore = function() return false end
+      UIManager.show = function(_, widget) prompt = widget end
+      results = {}
+      AutoWifi:new {
+        settings = { readSetting = function() end, debugLog = function() end },
+        label = "AutoWifi spec",
+      }:whenConnected(function(err) table.insert(results, err or "connected") end)
+    end)
+
+    after_each(function()
+      Device.hasWifiRestore, NetworkMgr.turnOnWifiAndWaitForConnection, UIManager.show =
+        original_has_wifi_restore, original_turn_on, original_show
+    end)
+
+    local function connect()
+      NetworkMgr._wifi_on, NetworkMgr._connected, NetworkMgr._online = true, true, true
+      NetworkMgr.pending_connection = false
+    end
+
+    it("calls back once when it connects", function()
+      prompt.ok_callback()
+      UIManager:_runUntilIdle()
+      assert.are.same({ "connected" }, results)
+    end)
+
+    it("reports straight away that it couldn't be turned on", function()
+      NetworkMgr.turnOnWifiAndWaitForConnection = function() return false end
+      prompt.ok_callback()
+      assert.are.same({ "Wi-Fi didn't connect" }, results)
+      UIManager:_runUntilIdle()
+      assert.are.equal(1, #results)
+    end)
+
+    it("reports a connection KOReader gave up on", function()
+      NetworkMgr.turnOnWifiAndWaitForConnection = function(self)
+        self.pending_connection = true
+        UIManager:scheduleIn(45, function() self.pending_connection = false end)
+        return {}
+      end
+      prompt.ok_callback()
+      UIManager:_runUntilIdle()
+      assert.are.same({ "Wi-Fi didn't connect" }, results)
+    end)
+
+    it("keeps waiting for a slow connection while KOReader does", function()
+      NetworkMgr.turnOnWifiAndWaitForConnection = function(self, callback)
+        self.pending_connection = true
+        UIManager:scheduleIn(100, function()
+          callback()
+          connect()
+        end)
+        return {}
+      end
+      prompt.ok_callback()
+      UIManager:_runUntil(99)
+      assert.are.same({}, results)
+      UIManager:_runUntilIdle()
+      assert.are.same({ "connected" }, results)
+    end)
+
+    it("goes ahead once an earlier connection attempt, which KOReader doesn't call back for, succeeds", function()
+      NetworkMgr.pending_connection = true
+      NetworkMgr.turnOnWifiAndWaitForConnection = function() end
+      UIManager:scheduleIn(5, connect)
+      prompt.ok_callback()
+      UIManager:_runUntil(7)
+      assert.are.same({ "connected" }, results)
     end)
   end)
 end)

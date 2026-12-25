@@ -25,6 +25,8 @@ end
 local active_wifi_session = nil
 local CONNECTIVITY_TIMEOUT = 46 -- KOReader gives up after roughly 45 seconds.
 local ONLINE_CHECK_INTERVAL = 1
+-- How long to wait for a connection KOReader still says is being made.
+local PENDING_CONNECTION_TIMEOUT = 180
 
 local function cancelConnectTimeout(session)
   if session.connect_timeout then
@@ -63,7 +65,7 @@ local function finishSessionIfIdle(session)
   -- Turned on for something the user asked for, so say it's going off too.
   if session.force then StatusMessage.turningWifiOff() end
   session.owner:wifiDisableSilent(function()
-    if session.force then StatusMessage.wifiOff() end
+    if session.force then StatusMessage.wifiOff(session.keep_menu) end
     if active_wifi_session ~= session then return end
     active_wifi_session = nil
 
@@ -136,7 +138,9 @@ local function failRestore(session, reason)
 
   -- A restore that never becomes usable should not leave the radio on. Keep
   -- this session active until shutdown finishes so new callers queue instead
-  -- of mistaking the half-connected interface for a usable connection.
+  -- of mistaking the half-connected interface for a usable connection. That
+  -- goes for keep_on too: there was no usable Wi-Fi to leave on, and with the
+  -- radio still on, trying again wouldn't restore the connection.
   if session.force then StatusMessage.turningWifiOff() end
   session.owner:wifiDisableSilent(function()
     if session.force then StatusMessage.wifiOff() end
@@ -282,9 +286,13 @@ end
 
 -- What the user asked for is done, and its result shown. That goes by itself
 -- now (see StatusMessage.done, also for `keep_menu`), unless Wi-Fi was turned
--- on for it: then turning it off again is still to be shown.
+-- on for it: then turning it off again is still to be shown, and `keep_menu`
+-- applies to that.
 function AutoWifi:requestDone(keep_menu)
-  if active_wifi_session and active_wifi_session.force then return end
+  if active_wifi_session and active_wifi_session.force then
+    active_wifi_session.keep_menu = keep_menu
+    return
+  end
   StatusMessage.done(keep_menu)
 end
 
@@ -319,14 +327,46 @@ function AutoWifi:wifiPrompt(callback)
   end
 end
 
+-- Turns Wi-Fi on once the user's agreed to it, then calls `callback` once:
+-- when it's connected, or with an error if that fails. KOReader only calls
+-- back when it connects, and not at all if it was already connecting.
+local function connectOrFail(callback)
+  local done = false
+  local function finish(err)
+    if done then return end
+    done = true
+    callback(err)
+  end
+
+  local waited = 0
+  local function check()
+    if done then return end
+    waited = waited + ONLINE_CHECK_INTERVAL
+    -- Set until KOReader connects or gives up, so a slow connection isn't
+    -- taken for a failed one.
+    local pending = NetworkMgr.pending_connection
+    if not pending and NetworkMgr:isWifiOn() and NetworkMgr:isConnected() then
+      return finish(nil)
+    elseif waited >= (pending and PENDING_CONNECTION_TIMEOUT or CONNECTIVITY_TIMEOUT) then
+      return finish(_("Wi-Fi didn't connect"))
+    end
+    UIManager:scheduleIn(ONLINE_CHECK_INTERVAL, check)
+  end
+
+  if NetworkMgr:turnOnWifiAndWaitForConnection(function() finish(nil) end) == false then
+    return finish(_("Wi-Fi didn't connect"))
+  end
+  if not done then UIManager:scheduleIn(ONLINE_CHECK_INTERVAL, check) end
+end
+
 -- For something the user asked for from a menu (e.g. setting a book's
 -- status), where failing because Wi-Fi happens to be off would be
 -- confusing. Calls `callback(wifi_error)` once the request can be attempted:
 -- straight away when Wi-Fi is on, or when the device lets withWifi(cb, true)
 -- turn it on, wait for the connection, and turn it off again when done;
 -- otherwise after asking to turn Wi-Fi on and waiting for the connection.
--- `wifi_error` is set if the user declines or airplane mode is on, so the
--- caller can report that instead of trying.
+-- `wifi_error` is set if the user declines, it doesn't connect, or airplane
+-- mode is on, so the caller can report that instead of trying.
 function AutoWifi:whenConnected(callback)
   local wifi_on = NetworkMgr:isWifiOn()
   local can_restore = not wifi_on and self:canRestoreWifi(true)
@@ -363,11 +403,7 @@ function AutoWifi:whenConnected(callback)
   UIManager:show(ConfirmBox:new {
     text = _("Wi-Fi is off. Turn it on to update ") .. self.label .. "?",
     ok_text = _("Turn on"),
-    ok_callback = function()
-      NetworkMgr:turnOnWifiAndWaitForConnection(function()
-        callback(nil)
-      end)
-    end,
+    ok_callback = function() connectOrFail(callback) end,
     cancel_callback = function()
       callback(_("Wi-Fi is off"))
     end,

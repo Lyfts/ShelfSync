@@ -115,10 +115,11 @@ function StatusMessage.turningWifiOff()
   wifi(_("Turning off Wi-Fi…"))
 end
 
--- The last step, when Wi-Fi was turned on for this.
-function StatusMessage.wifiOff()
+-- The last step, when Wi-Fi was turned on for this. See closeSoon for
+-- `keep_menu`.
+function StatusMessage.wifiOff(keep_menu)
   wifi(_("Wi-Fi turned off."))
-  closeSoon(WIFI_OFF_TIMEOUT)
+  closeSoon(WIFI_OFF_TIMEOUT, keep_menu)
 end
 
 return StatusMessage

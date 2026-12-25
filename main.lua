@@ -217,7 +217,7 @@ function ShelfSyncApp:_buildEngine(provider, settings, plugin_settings)
     ui = self.ui,
   }
   engine.menu = menu
-  cache.on_reading = function(filename, report) engine:sendProgressNow(filename, report) end
+  cache.on_reading = function(filename, report) return engine:sendProgressNow(filename, report) end
 
   settings:subscribe(function(field, change, original_value)
     engine:onSettingsChanged(field, change, original_value)

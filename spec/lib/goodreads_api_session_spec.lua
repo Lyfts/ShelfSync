@@ -444,7 +444,46 @@ describe("GoodreadsApi session cookies", function()
 
     local result = api:updateUserBook("286957", 2)
 
-    assert.is_nil(result and result.status_id)
+    assert.is_nil(result)
+    assert.equals(2, #requests)
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  describe("when the session expires between the homepage and the change", function()
+    before_each(function()
+      stub(api, "notifyAuthFailure")
+      responses[1] = homepage
+      responses[2] = {
+        code = 200,
+        body = '<form action="/user/sign_in"><input name="email" /></form>',
+        headers = {},
+      }
+      responses[3] = bot_check
+    end)
+
+    after_each(function()
+      assert.equals(2, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+
+    it("doesn't take a shelf as set", function()
+      assert.is_nil(api:updateUserBook("286957", 3))
+    end)
+
+    it("doesn't take progress as sent", function()
+      assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    end)
+
+    it("doesn't take a book as removed", function()
+      assert.is_nil(api:removeRead("286957"))
+    end)
+  end)
+
+  it("says Goodreads didn't answer when a request times out", function()
+    responses[1] = { code = "timeout", body = "", headers = {} }
+
+    assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    assert.matches("didn't answer", api:lastFailureReason())
   end)
 
   it("doesn't take progress stopped by the bot check as sent", function()

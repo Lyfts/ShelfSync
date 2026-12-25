@@ -1083,6 +1083,8 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
       end
     end
     local code_num = tonumber(code)
+    -- An error (e.g. "timeout") instead of a response.
+    if not code_num then self.last_failure = "no_response" end
     local session_cookie = headers["x-session-cookie"]
     headers["x-session-cookie"] = nil
     if code_num == 202 or headers["x-amzn-waf-action"] then
@@ -1498,7 +1500,7 @@ function GoodreadsApi:updateUserBook(book_id, status_id)
     }, custom_headers)
   end
 
-  local code, resp, response_headers = send_update()
+  local code, resp, response_headers, request_error = send_update()
   if code == 403 and response_headers and response_headers["x-refreshed-cookie"] then
     -- request() already retried with the refreshed cookie. If Goodreads still
     -- rejected that POST, fetch a CSRF token from the refreshed session before
@@ -1507,14 +1509,16 @@ function GoodreadsApi:updateUserBook(book_id, status_id)
     if refreshed_csrf then
       custom_headers["X-CSRF-Token"] = refreshed_csrf
       logger.info("Goodreads: retrying shelf update with refreshed session CSRF token")
-      code, resp = send_update()
+      code, resp, response_headers, request_error = send_update()
     end
   end
   self.settings:debugLog("Goodreads: updateUserBook POST response code=" .. tostring(code))
 
-  if code and code >= 200 and code < 300 then
+  -- Not saved if it's a 202, which is Goodreads' bot check, or if it ended up
+  -- on the sign-in page, which can be a 200.
+  if code and code >= 200 and code < 300 and code ~= 202 and not request_error then
     local status, lookup_error = self:findUserBook(book_id)
-    if lookup_error and code ~= 202 and (status_id == 1 or status_id == 2 or status_id == 3) then
+    if lookup_error and (status_id == 1 or status_id == 2 or status_id == 3) then
       -- Goodreads took the change, only reading it back failed (e.g. its bot
       -- check on the book page). Without the status, progress wouldn't be
       -- sent, so it's taken as set.
@@ -1531,7 +1535,7 @@ function GoodreadsApi:updateUserBook(book_id, status_id)
     end
     return status
   end
-  logger.warn("Goodreads: shelf update failed - code=" .. tostring(code))
+  logger.warn("Goodreads: shelf update failed - code=" .. tostring(code) .. " error=" .. tostring(request_error))
   self.settings:debugWarn("Goodreads: updateUserBook failed - code=" .. tostring(code)
     .. " response_length=" .. tostring(type(resp) == "string" and #resp or 0))
   return nil
@@ -1557,12 +1561,13 @@ function GoodreadsApi:removeRead(book_id)
     ["Origin"] = base_url,
   }
 
-  local code = self:request(base_url .. "/review/destroy/" .. book_id, "POST", {
+  local code, _resp, _headers, request_error = self:request(base_url .. "/review/destroy/" .. book_id, "POST", {
     _method = "post",
     authenticity_token = csrf,
   }, custom_headers)
 
-  if code == 200 or code == 302 then
+  -- Being sent to the sign-in page is a 200 or 302 too.
+  if (code == 200 or code == 302) and not request_error then
     return { id = book_id }
   end
   self.settings:debugWarn("Goodreads: removeRead failed - code=" .. tostring(code))
@@ -1594,15 +1599,16 @@ function GoodreadsApi:updateProgress(book_id, value, update_type, note)
 
   local progress_field = update_type == "pages" and "user_status[page]" or "user_status[percent]"
 
-  local code, resp = self:request(base_url .. "/user_status.json", "POST", {
+  local code, resp, _headers, request_error = self:request(base_url .. "/user_status.json", "POST", {
     ["user_status[book_id]"] = book_id,
     [progress_field] = value,
     ["user_status[body]"] = note or "",
   }, custom_headers)
   self.settings:debugLog("Goodreads: updateProgress POST response code=" .. tostring(code))
 
-  -- 202 is Goodreads' bot check, not the progress being saved.
-  if code and code >= 200 and code < 300 and code ~= 202 then
+  -- 202 is Goodreads' bot check, not the progress being saved. Nor is it if
+  -- the request ended up on the sign-in page.
+  if code and code >= 200 and code < 300 and code ~= 202 and not request_error then
     logger.info("Goodreads: progress sent (" .. tostring(value) .. " " .. tostring(update_type) .. ")")
     return self:findUserBook(book_id)
   end
