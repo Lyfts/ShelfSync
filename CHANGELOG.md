@@ -19,6 +19,9 @@
 - (fix) Leave Wi-Fi on after a status chosen from the "Update status" menu is saved while Wi-Fi is on. If "Enable wifi on demand" had turned it on in the background, it used to be turned off again once that finished.
 - (fix) Goodreads: a status change, removal or progress update that ends up on the sign-in page, as the session has expired, is no longer counted as saved.
 
+## 1.8.6
+- (fix) Send the page you're on, not the one the book was opened at, when pages were turned before the book's status was known, e.g. while reading offline. This affected "Sync immediately when opening a book" and the "Update progress" gestures.
+
 ## 1.8.5
 - (feat) Add "Sync only when a reading session ends" to record one final progress update when a book is closed or the device sleeps, instead of at every time, percentage or page threshold. Progress is recorded without needing to reach a threshold, and no entry is added if the recorded position hasn't changed since the last sync.
 - (fix) Keep the highlight "Add note" action available while a book's remote status is still loading, or when it is Read, Did Not Finish or To Read. It no longer greys out after reopening a book or connecting Wi-Fi until the status lookup succeeds.

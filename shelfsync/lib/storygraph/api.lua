@@ -82,7 +82,7 @@ local function get_headers(self, custom_headers)
   end
 
   local headers = {
-    ["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    ["User-Agent"] = "Turbo Native Android Version 39 Mozilla/5.0 (Linux; Android 16; 23090RA98G Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/151.0.7922.200 Mobile Safari/537.36",
     ["Cookie"] = cookie_header(self),
     ["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
     ["Accept-Language"] = "en",
