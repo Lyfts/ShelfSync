@@ -6,6 +6,7 @@ local socketutil = require("socketutil")
 local Trapper = require("ui/trapper")
 local NetworkManager = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
+local logger = require("shelfsync/lib/common/safe_logger")
 
 describe("GoodreadsApi session cookies", function()
   local api, requests, responses, settings_data, sent_cookies, timeouts
@@ -502,6 +503,44 @@ describe("GoodreadsApi session cookies", function()
 
     assert.is_nil(api:updateProgress("286957", 33, "percent"))
     assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  describe("when a request isn't answered", function()
+    local logged, verbose
+
+    before_each(function()
+      logged, verbose = {}, {}
+      stub(logger, "warn", function(text) table.insert(logged, text) end)
+      api.settings.debugWarn = function(_, text) table.insert(verbose, text) end
+    end)
+
+    after_each(function() logger.warn:revert() end)
+
+    -- The book's only named in the log with verbose logging on.
+    local function assertBookOnlyInVerboseLog()
+      assert.is_true(#logged > 0)
+      assert.is_nil(table.concat(logged, "\n"):find("286957", 1, true))
+      assert.is_truthy(table.concat(verbose, "\n"):find("286957", 1, true))
+    end
+
+    it("doesn't log which book it was for while offline", function()
+      NetworkManager.isConnected:revert()
+      stub(NetworkManager, "isConnected", function() return false end)
+
+      api:findUserBook("286957")
+
+      assert.equals(0, #requests)
+      assertBookOnlyInVerboseLog()
+    end)
+
+    it("doesn't log which book it was for when it's interrupted", function()
+      Trapper.dismissableRunInSubprocess:revert()
+      stub(Trapper, "dismissableRunInSubprocess", function() return false end)
+
+      api:findUserBook("286957")
+
+      assertBookOnlyInVerboseLog()
+    end)
   end)
 
   it("has no failure reason once a request gets through", function()

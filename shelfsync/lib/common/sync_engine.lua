@@ -461,7 +461,8 @@ function SyncEngine:warnStatusMismatch(filename)
 end
 
 -- `superseded`, if given, is called when it's the update's turn, and returns
--- whether it's no longer to be sent (see sendProgressNow).
+-- whether it's no longer to be sent (see sendProgressNow). An update with it
+-- wasn't asked for by itself, so it's kept if it fails, even with a `callback`.
 function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, update_type, superseded)
   update_type = update_type or "percentage"
   self.page_update_pending = false
@@ -529,8 +530,9 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
 
   -- A background update that fails for lack of a network is kept for
   -- flushPendingUpdates; manual ones report the failure instead.
+  local kept = superseded ~= nil or not (immediate and callback)
   local function queue()
-    if not (immediate and callback) then
+    if kept then
       self.settings.pending_updates:addProgress(filename, currentBook(), value, update_type)
     end
   end
@@ -541,7 +543,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
   local unsent = { value = value, update_type = update_type, book_id = book_id, edition_id = edition_id }
   local earlier_unsent = self.state.unsent_progress
   local earlier_synced = self.state.synced_progress
-  if not (immediate and callback) then
+  if kept then
     self.state.unsent_progress = unsent
   end
 
@@ -584,6 +586,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
           -- it's been changed on the site since (see sendProgressNow).
           remote = self.provider:getRemoteProgress(result, update_type, filename),
         }
+        self:_rememberSentProgress(filename, self.state.synced_progress, result)
         if self.state.unsent_progress == unsent or self.state.unsent_progress == earlier_unsent then
           self.state.unsent_progress = nil
         end
@@ -605,7 +608,9 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
           and tostring(queued.book_id) == tostring(book_id) and tostring(progress.edition_id) == tostring(edition_id) then
         self.settings.pending_updates:clearProgress(filename, queued)
       end
-    elseif not NetworkManager:isConnected() then
+    elseif superseded or not NetworkManager:isConnected() then
+      -- What follows from a status change is also kept if it's rejected (e.g.
+      -- by Goodreads' bot check), as no page turn may come to send it again.
       queue()
     end
     if callback then
@@ -624,6 +629,24 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
   else
     UIManager:scheduleIn(1, immediate_update)
   end
+end
+
+-- Where the site doesn't say how far a book's been read (Goodreads, Fable),
+-- keeps the last position sent, `sent`, in the book's settings, so
+-- sendProgressNow still has something to compare with once it's been closed
+-- and opened again. Not for a book that's `status` is finished now, which
+-- would be read from the start again.
+function SyncEngine:_rememberSentProgress(filename, sent, status)
+  if self.provider.has_remote_progress ~= false then return end
+  if status.status_id == self.constants.STATUS.FINISHED then
+    self.cache:forgetSentProgress(filename)
+    return
+  end
+  self.settings:updateBookSetting(filename, {
+    sent_progress = {
+      value = sent.value, update_type = sent.update_type, book_id = sent.book_id, edition_id = sent.edition_id,
+    },
+  })
 end
 
 -- Assigns the throttled page-update wrapper onto this instance (not the
@@ -962,7 +985,8 @@ end
 -- Cache:onReading), sends where it's been read to. Page turns before that
 -- weren't sent, as the book wasn't known to be being read there, and the
 -- next one may be a while. Called in turn with the status change, so this is
--- sent right after it. Never sends less than what's already there.
+-- sent right after it. Never sends less than what's known to be there. With
+-- session-end tracking, nothing's sent: it's left for the end of the session.
 --
 -- `report` says how it went on screen (see StatusMessage): "after" under the
 -- status change's result, only if something's sent; "always" for a book
@@ -975,7 +999,7 @@ end
 -- it has been.
 function SyncEngine:sendProgressNow(filename, report)
   if not (self.ui.document and self.ui.document.file == filename) then return end
-  if not (self:isActive() and self.settings:syncEnabled()) then return end
+  if not (self:isActive() and self.settings:syncEnabled()) or self.settings:syncOnSessionEnd() then return end
   if report == "always" then
     StatusMessage.result(self.label, _("Already marked as %s"):format(
       self.constants.STATUS_NAME[self.constants.STATUS.READING]))
@@ -996,19 +1020,25 @@ function SyncEngine:sendProgressNow(filename, report)
   if not self.provider:sendsProgress(value, update_type, filename) then return end
 
   -- Whether what's there is "ahead" of this or the "same", if either. Where
-  -- it can't be read back (e.g. Goodreads), that's what was last sent, unless
-  -- the book's been finished and is being read again. Elsewhere it may have
+  -- it can't be read back (e.g. Goodreads), that's what was last sent from
+  -- here, even before the book was opened (see _rememberSentProgress), unless
+  -- it's been finished or removed since. Elsewhere it may have
   -- been set back on the site since, so what was sent only counts as ahead if
   -- that was while this waited for its turn, and as the same if what's there
   -- hasn't changed since either.
   local earlier_synced = self.state.synced_progress
+  local function forBook(progress)
+    if progress and progress.update_type == update_type
+        and tostring(progress.book_id) == tostring(book.book_id)
+        and tostring(progress.edition_id) == tostring(book.edition_id) then
+      return progress
+    end
+  end
   local function progressThere()
     local remote = self.provider:getRemoteProgress(self.state.book_status, update_type)
-    local synced = self.state.synced_progress
-    if synced and not (synced.update_type == update_type
-        and tostring(synced.book_id) == tostring(book.book_id)
-        and tostring(synced.edition_id) == tostring(book.edition_id)) then
-      synced = nil
+    local synced = forBook(self.state.synced_progress)
+    if not synced and self.provider.has_remote_progress == false then
+      synced = forBook(self.settings:readBookSetting(filename, "sent_progress"))
     end
     local synced_counts = synced and (synced ~= earlier_synced
       or self.provider.has_remote_progress == false and not synced.earlier_reading)
@@ -1018,7 +1048,8 @@ function SyncEngine:sendProgressNow(filename, report)
     if value == remote or (synced_there and value == synced.value) then return "same" end
   end
   local function notSent(there)
-    logger.info(self.label .. ": Currently Reading, progress there is " .. there .. " (here " .. tostring(value) .. " " .. update_type .. "), not sent")
+    logger.info(self.label .. ": Currently Reading, progress there is " .. there .. ", not sent")
+    self.settings:debugLog(self.label .. ": sendProgressNow - here " .. tostring(value) .. " " .. update_type)
     if report then
       StatusMessage.resultAfter(self.label, there == "ahead"
         and _("Reading progress there is already ahead (here: %s), not sent."):format(shown(value))
@@ -1039,7 +1070,8 @@ function SyncEngine:sendProgressNow(filename, report)
     if report == "after" then report = nil end
     return notSent(there)
   end
-  logger.info(self.label .. ": Currently Reading, sending progress " .. tostring(value) .. " " .. update_type)
+  logger.info(self.label .. ": Currently Reading, sending progress")
+  self.settings:debugLog(self.label .. ": sendProgressNow - sending " .. tostring(value) .. " " .. update_type)
   if not report then
     self:_handlePageUpdate(filename, value, true, nil, update_type, superseded)
     return
@@ -1283,6 +1315,14 @@ function SyncEngine:_sendPendingUpdate(filename)
       if result then
         status = result
         pending_updates:clearProgress(filename, update)
+        local linked = self:_syncedBook(filename)
+        if linked and tostring(linked.book_id) == tostring(book_id)
+            and tostring(linked.edition_id) == tostring(progress.edition_id) then
+          self:_rememberSentProgress(filename, {
+            value = progress.value, update_type = progress.update_type,
+            book_id = book_id, edition_id = progress.edition_id,
+          }, result)
+        end
       elseif not update.finished_at then
         return false
       end
@@ -1296,6 +1336,7 @@ function SyncEngine:_sendPendingUpdate(filename)
       or self.provider:updateUserBookFor(book, STATUS.FINISHED)
     if result then
       pending_updates:clearProgress(filename, update)
+      self.cache:forgetSentProgress(filename)
       local linked = self:_syncedBook(filename)
       if filename == self.settings:getFilePath() and linked and tostring(linked.book_id) == tostring(book_id) then
         self.state.book_status = result

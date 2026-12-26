@@ -63,6 +63,15 @@ function Cache:serializeUpdate(callback, interactive, _asked)
   self.wifi:withWifi(drain, interactive)
 end
 
+-- Drops the last position sent that's kept in filename's settings (see
+-- SyncEngine:_rememberSentProgress), once it no longer says how far the book's
+-- been read: it's been finished, is being read again, or was removed.
+function Cache:forgetSentProgress(filename)
+  if self.provider.has_remote_progress == false and self.settings:readBookSetting(filename, "sent_progress") then
+    self.settings:updateBookSetting(filename, { _delete = { "sent_progress" } })
+  end
+end
+
 -- Returns whether the provider accepted the new status. Once a finished
 -- status has been, one still queued for the book is sent with it, dated
 -- when that was finished, and kept until the date's set too (see
@@ -82,10 +91,11 @@ function Cache:updateBookStatus(filename, status, ...)
   if linked and result then
     -- Reading it again: what was sent last time doesn't count as ahead (see
     -- SyncEngine:sendProgressNow).
-    if status == STATUS.READING and self.state.book_status.status_id == STATUS.FINISHED
-        and self.state.synced_progress then
+    local again = status == STATUS.READING and self.state.book_status.status_id == STATUS.FINISHED
+    if again and self.state.synced_progress then
       self.state.synced_progress.earlier_reading = true
     end
+    if again or status == STATUS.FINISHED then self:forgetSentProgress(filename) end
     self.state.removed_book_id = nil
     self.state.book_status = result
     self.state.locally_finished_book_id = status == STATUS.FINISHED
@@ -187,6 +197,10 @@ function Cache:queueBookRemoval(filename, callback, interactive)
           -- And so isn't marked Currently Reading again by opening "Update
           -- status" (see queueReadingIfNoStatus).
           self.state.removed_book_id = tostring(book_id)
+          -- The position went with it, so if it's added again, what was sent
+          -- before doesn't count as there.
+          if self.state.synced_progress then self.state.synced_progress.earlier_reading = true end
+          self:forgetSentProgress(filename)
           removed = true
         end
       end

@@ -824,8 +824,12 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
   -- Why this request didn't get through, for lastFailureReason.
   self.last_failure = nil
   if not NetworkManager:isConnected() or not self.enabled then
+    -- The URL can say which book it's for, so it's only logged when verbose.
     logger.warn("Goodreads: request not sent - connected="
-      .. tostring(NetworkManager:isConnected()) .. " enabled=" .. tostring(self.enabled) .. " url=" .. url)
+      .. tostring(NetworkManager:isConnected()) .. " enabled=" .. tostring(self.enabled))
+    if self.settings then
+      self.settings:debugWarn("Goodreads: request not sent - url=" .. url)
+    end
     return nil, "Network not connected"
   end
 
@@ -1137,7 +1141,10 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
   end
   -- e.g. cancelled by a tap on the screen while it was being sent.
   logger.warn("Goodreads: request got no response (cancelled or interrupted) - completed="
-    .. tostring(completed) .. " content_present=" .. tostring(content ~= nil) .. " url=" .. url)
+    .. tostring(completed) .. " content_present=" .. tostring(content ~= nil))
+  if self.settings then
+    self.settings:debugWarn("Goodreads: request got no response - url=" .. url)
+  end
   self.last_failure = "no_response"
   return nil, "Request failed"
 end
@@ -1609,7 +1616,7 @@ function GoodreadsApi:updateProgress(book_id, value, update_type, note)
   -- 202 is Goodreads' bot check, not the progress being saved. Nor is it if
   -- the request ended up on the sign-in page.
   if code and code >= 200 and code < 300 and code ~= 202 and not request_error then
-    logger.info("Goodreads: progress sent (" .. tostring(value) .. " " .. tostring(update_type) .. ")")
+    logger.info("Goodreads: progress sent")
     return self:findUserBook(book_id)
   end
   logger.warn("Goodreads: progress update failed - code=" .. tostring(code))

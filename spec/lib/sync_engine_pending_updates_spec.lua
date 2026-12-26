@@ -34,6 +34,7 @@ package.loaded["shelfsync/lib/common/ui/search_dialog"] = package.loaded["shelfs
 local DialogManager = require("shelfsync/lib/common/ui/dialog_manager")
 local StatusMenu = require("shelfsync/lib/common/status_menu")
 local StatusMessage = require("shelfsync/lib/common/ui/status_message")
+local PageMapper = require("shelfsync/lib/common/page_mapper")
 local HARDCOVER_CONST = require("shelfsync/lib/hardcover/constants")
 local GoodreadsProvider = require("shelfsync/lib/goodreads/provider")
 local GoodreadsSettings = require("shelfsync/lib/goodreads/settings")
@@ -1846,6 +1847,40 @@ describe("SyncEngine pending updates", function()
         assert.is_false(NetworkMgr:isWifiOn())
       end)
 
+      describe("with \"Confirm changes to book read status\" on", function()
+        local confirm
+
+        before_each(function()
+          remote.id, remote.status_id = nil, nil
+          confirm = nil
+          local show = UIManager.show
+          UIManager.show = function(self, widget)
+            if widget.ok_callback then confirm = widget end
+            return show(self, widget)
+          end
+          local menu = realMenu()
+          menu.dialog_manager.maybeConfirm = nil -- DialogManager's own
+          StatusMenu.subItems(menu, HARDCOVER_CONST.STATUS_NAME)
+          UIManager:_runUntilIdle()
+        end)
+
+        it("asks first, leaving Wi-Fi off and the book as it is if that's declined", function()
+          assert.is_truthy(confirm)
+          assert.are.same({ confirm.text }, shown)
+          assert.are.same({}, calls.findUserBook)
+          assert.are.same({}, calls.updateUserBook)
+          assert.is_false(NetworkMgr:isWifiOn())
+        end)
+
+        it("marks the book Currently Reading once that's confirmed", function()
+          confirm.ok_callback()
+          UIManager:_runUntilIdle()
+
+          assert.are.same({ STATUS.READING }, calls.updateUserBook)
+          assert.are.equal(STATUS.READING, remote.status_id)
+        end)
+      end)
+
       it("doesn't mark a book KOReader has marked finished", function()
         remote.id, remote.status_id = nil, nil
         ui.doc_settings:saveSetting("summary", { status = "complete" })
@@ -1918,6 +1953,84 @@ describe("SyncEngine pending updates", function()
         .. "\n\nReading progress could not be sent.", shown[#shown])
     end)
 
+    describe("when the position can't be sent after a status set from the menu, though connected", function()
+      before_each(function()
+        goOnline()
+        remote.status_id = STATUS.FINISHED
+        -- Closed where it was opened, so closing it queues nothing by itself.
+        current_page = 150
+        openBook()
+        UIManager:_runUntilIdle()
+        calls.updatePage = {}
+        -- e.g. Goodreads' bot check
+        hooks.updatePage = function() return true end
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+        assert.are.same({ 150 }, pagesSent())
+        assert.are.equal(20, remote.progress_pages)
+      end)
+
+      it("keeps it, and sends it once the book's closed", function()
+        assert.are.equal(50, pending(settings).progress.value)
+
+        closeBook()
+
+        assert.are.same({ 150, 150 }, pagesSent())
+        assert.are.equal(150, remote.progress_pages)
+        assert.is_nil(pending(settings))
+      end)
+
+      it("doesn't send it again once a later one was sent", function()
+        current_page = 180
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+        assert.are.same({ 150, 180 }, pagesSent())
+        assert.is_nil(pending(settings))
+
+        closeBook()
+
+        assert.are.same({ 150, 180 }, pagesSent())
+      end)
+    end)
+
+    describe("with \"Sync only when a reading session ends\" on", function()
+      before_each(function()
+        goOnline()
+        engine.settings:updateSetting(SETTING.SHARED.SYNC_ON_SESSION_END, true)
+      end)
+
+      it("doesn't send the position when the menu is opened, only once the book's closed", function()
+        openBook()
+        UIManager:_runUntilIdle()
+        assert.is_true(engine.settings:syncOnSessionEnd())
+        current_page = 150
+        shown = {}
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+        assert.are.same({}, pagesSent())
+        assert.are.same({}, shown)
+
+        closeBook()
+        assert.are.same({ 150 }, pagesSent())
+      end)
+
+      it("doesn't send the position after a status set from the menu, only once the book's closed", function()
+        remote.status_id = STATUS.FINISHED
+        openBook()
+        UIManager:_runUntilIdle()
+        current_page = 150
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+        assert.are.equal(STATUS.READING, remote.status_id)
+        assert.are.same({}, pagesSent())
+
+        closeBook()
+        assert.are.same({ 150 }, pagesSent())
+      end)
+    end)
+
     it("doesn't send less than what's there when the menu is opened", function()
       goOnline()
       remote.progress_pages = 200
@@ -1939,13 +2052,26 @@ describe("SyncEngine pending updates", function()
     describe("when the menu is opened and progress there can't be read back", function()
       local already = "Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
 
-      before_each(function()
-        goOnline()
+      -- As on Goodreads and Fable.
+      local function openUnreadable()
         openBook()
-        UIManager:_runUntilIdle()
-        -- As on Goodreads and Fable.
         engine.provider.getRemoteProgress = function() return 0 end
         engine.provider.has_remote_progress = false
+        UIManager:_runUntilIdle()
+      end
+
+      -- Closes the book where it was last sent from, and opens it further back.
+      local function reopenFurtherBack()
+        current_page = 180
+        closeBook()
+        assert.are.same({}, pagesSent())
+        current_page = 150
+        openUnreadable()
+      end
+
+      before_each(function()
+        goOnline()
+        openUnreadable()
         current_page = 180
         openStatusMenu()
         UIManager:_runUntilIdle()
@@ -1960,6 +2086,74 @@ describe("SyncEngine pending updates", function()
 
         assert.are.same({}, pagesSent())
         assert.are.equal(already .. "\n\nReading progress there is already ahead (here: 50%), not sent.", shown[#shown])
+      end)
+
+      it("doesn't send less than was last sent before the book was reopened", function()
+        reopenFurtherBack()
+        assert.is_nil(engine.state.synced_progress)
+        shown = {}
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({}, pagesSent())
+        assert.are.equal(already .. "\n\nReading progress there is already ahead (here: 50%), not sent.", shown[#shown])
+      end)
+
+      it("still sends more than was last sent before the book was reopened", function()
+        reopenFurtherBack()
+        current_page = 210
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 210 }, pagesSent())
+      end)
+
+      it("goes by what's sent as it's read on from further back after it was reopened", function()
+        reopenFurtherBack()
+        engine:updatePageNow(function() end)
+        UIManager:_runUntilIdle()
+        assert.are.same({ 150 }, pagesSent())
+        closeBook()
+        current_page = 165
+        openUnreadable()
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 150, 165 }, pagesSent())
+      end)
+
+      it("doesn't go by what was sent for another edition", function()
+        reopenFurtherBack()
+        engine.settings:updateBookSetting(FILE, { edition_id = 8 })
+
+        openStatusMenu()
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 150 }, pagesSent())
+      end)
+
+      it("sends it when the book was finished before it was reopened, and is being read again", function()
+        current_page = 180
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        reopenFurtherBack()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 150 }, pagesSent())
+      end)
+
+      it("sends it when the book's added again after its status was removed", function()
+        removeBook()
+        UIManager:_runUntilIdle()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+
+        assert.are.same({ 150 }, pagesSent())
       end)
 
       it("still sends less when set by hand", function()
@@ -2017,7 +2211,10 @@ describe("SyncEngine pending updates", function()
     end)
 
     it("doesn't send the same position again when the menu is opened if it reads back rounded", function()
-      -- 51% of 30 pages is sent as page 15, which reads back as 50%.
+      -- This spec's page mapper gives the plain 51% through the document, which
+      -- is sent as page 15 of 30 and reads back as 50%. The real one rounds to
+      -- a page first (see below), but not always to the site's own page count,
+      -- e.g. StoryGraph's when the book's linked to Hardcover too.
       settings:updateBookSetting(FILE, { pages = 30 })
       remote.progress_pages = 2
       goOnline()
@@ -2035,6 +2232,29 @@ describe("SyncEngine pending updates", function()
       assert.are.same({}, pagesSent())
       assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
         .. "\n\nReading progress is up to date (51%).", shown[#shown])
+    end)
+
+    it("doesn't send the same position again when the menu is opened with the page it's rounded to", function()
+      settings:updateBookSetting(FILE, { pages = 30 })
+      remote.progress_pages = 2
+      goOnline()
+      openBook()
+      -- The real one: page 153 of 300 is page 15 of 30, so 50% rather than 51%.
+      engine.page_mapper = PageMapper:new { state = engine.state, ui = ui }
+      engine.provider.page_mapper = engine.page_mapper
+      UIManager:_runUntilIdle()
+      current_page = 153
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+      assert.are.equal(15, remote.progress_pages)
+      calls.updatePage, shown = {}, {}
+
+      openStatusMenu()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({}, pagesSent())
+      assert.are.equal("Hardcover: Already marked as " .. HARDCOVER_CONST.STATUS_NAME[STATUS.READING]
+        .. "\n\nReading progress is up to date (50%).", shown[#shown])
     end)
 
     it("doesn't send the position from the menu behind one sent while it waited its turn", function()
@@ -3043,6 +3263,20 @@ describe("SyncEngine pending updates", function()
 
       assert.are.same({ 40 }, calls.updateProgress)
       assert.is_nil(pending(settings))
+    end)
+
+    it("remembers queued progress it sent until the book's finished, as it can't be read back", function()
+      local function sentProgress()
+        return DocSettings:open(FILE):readSetting("goodreads").sent_progress
+      end
+      queue(settings, FILE, 40)
+      flushFromFileBrowser()
+      assert.are.same({ value = 40, update_type = "percentage", book_id = "42" }, sentProgress())
+
+      queue(settings, FILE, nil, true)
+      flushFromFileBrowser()
+      assert.are.same({ GOODREADS_CONST.STATUS.FINISHED }, calls.updateUserBook)
+      assert.is_nil(sentProgress())
     end)
 
     it("drops queued progress older than a day, but still sends a queued finished status, dated when it was finished", function()

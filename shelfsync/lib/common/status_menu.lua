@@ -27,12 +27,16 @@ local function wantsReading(menu, filename)
   return not (summary and summary.status == "complete")
 end
 
+-- The submenu's items, checking the open book's status as it opens. Marking a
+-- book with no status Currently Reading changes it like choosing one does, so
+-- it's confirmed first with "Confirm changes to book read status" on. That's
+-- asked before the status is checked, so Wi-Fi is only turned on once.
 function StatusMenu.subItems(menu, status_name)
   menu.cache:refreshUserBook()
 
   local filename = menu.ui.document and menu.ui.document.file
   local items
-  if filename and menu:isActive() and wantsReading(menu, filename) then
+  local function markReading()
     menu.cache:queueReadingIfNoStatus(filename, function(outcome, err)
       if outcome == "marked" then
         menu.dialog_manager:showStatusResult(true, ("Marked as %s"):format(status_name[STATUS.READING]))
@@ -52,6 +56,13 @@ function StatusMenu.subItems(menu, status_name)
         touch_menu:updateItems()
       end
     end)
+  end
+  if filename and menu:isActive() and wantsReading(menu, filename) then
+    menu.dialog_manager:maybeConfirm({
+      text = ("This book has no known status. Check it, and mark the book as %s if it has none?")
+        :format(status_name[STATUS.READING]),
+      ok_callback = markReading,
+    })
   end
 
   items = menu:getStatusSubMenuItems()
