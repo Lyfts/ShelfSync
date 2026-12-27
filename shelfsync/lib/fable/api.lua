@@ -725,6 +725,14 @@ end
 -- trying to map this endpoint's own response `status` field (which uses a
 -- reading-session vocabulary like "reading", not the shelving vocabulary
 -- STATUS_BY_SYSTEM_TYPE expects) -- same pattern as Goodreads' updateProgress.
+-- Fable records streak activity separately from a progress update. The
+-- endpoint records the current day in the supplied IANA timezone.
+function FableApi:markReadingDay(book_id, timezone)
+  if not book_id or not timezone then return false end
+  local code = self:request("/api/v2/reading/books/" .. book_id .. "/streaks", "POST", { timezone = timezone })
+  return code ~= nil and code >= 200 and code < 300
+end
+
 function FableApi:updateProgress(book_id, value, update_type, page_count)
   -- Fable rejects an empty social_accounts encoded as a JSON object ("{}")
   -- with a 400 -- it must be an empty array ("[]"). An empty Lua table is

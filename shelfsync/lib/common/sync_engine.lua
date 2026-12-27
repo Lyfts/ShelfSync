@@ -706,8 +706,17 @@ end
 -- lands, and going back sends nothing. Reading on from there is sent as usual.
 function SyncEngine:pageUpdateEvent(page, jumped)
   local has_baseline = self.state.last_page ~= nil
+  local previous_page = self.state.page
   self.state.last_page = self.state.page
   self.state.page = page
+
+  if self.provider.recordReadingDay and previous_page and page > previous_page and not jumped
+      and self:isActive() and self.ui.document and self:syncFileUpdates(self.ui.document.file) then
+    local filename = self.ui.document.file
+    if self.provider:recordReadingDay(filename) and not self.settings:syncOnSessionEnd() then
+      self:_sendReadingDay(filename)
+    end
+  end
 
   if not (self.state.book_status.id and self.settings:syncEnabled()) then
     return
@@ -787,6 +796,24 @@ function SyncEngine:pageUpdateEvent(page, jumped)
       end
     end
   end
+end
+
+-- Streaks are independent of progress: even reading behind another device's
+-- position counts. Serialize with the other writes and avoid retrying on
+-- every page turn while offline or while a request is still in flight.
+function SyncEngine:_sendReadingDay(filename, force)
+  if not (self.provider.sendReadingDay and filename and self:isActive() and self:syncFileUpdates(filename)) then return end
+  if not self.provider:hasPendingReadingDay(filename) then return end
+  local now = os.time()
+  if self.streak_in_flight or (not force and self.streak_tried_at and now - self.streak_tried_at < 60) then return end
+  self.streak_in_flight, self.streak_tried_at = true, now
+  self.cache:serializeUpdate(function(wifi_error)
+    if not wifi_error and NetworkManager:isConnected() and self:isActive() and self:syncFileUpdates(filename) then
+      local ok, err = pcall(self.provider.sendReadingDay, self.provider, filename)
+      if not ok then logger.warn(self.label .. ": could not record reading day: " .. tostring(err)) end
+    end
+    self.streak_in_flight = false
+  end)
 end
 
 -- Remembers the locations in ReaderLink's location history (going back) and
@@ -937,6 +964,10 @@ end
 function SyncEngine:onDocumentClose()
   UIManager:unschedule(self.startReadCache)
 
+  if self.settings:syncOnSessionEnd() and self.ui.document then
+    self:_sendReadingDay(self.ui.document.file, true)
+  end
+
   self:cancelPendingUpdates()
   self.state.read_cache_started = false
   self.state.status_mismatch_warned = false
@@ -986,6 +1017,7 @@ function SyncEngine:onSuspend()
   self.state.read_cache_started = false
 
   if self.settings:syncOnSessionEnd() then
+    if self.ui.document then self:_sendReadingDay(self.ui.document.file, true) end
     local ok, err = pcall(self._recordSessionEndProgress, self)
     if not ok then
       logger.warn(self.label .. ": could not record progress on suspend: " .. tostring(err))
@@ -1448,6 +1480,9 @@ function SyncEngine:onNetworkDisconnecting()
 end
 
 function SyncEngine:onNetworkConnected()
+  if self.ui.document and not self.settings:syncOnSessionEnd() then
+    self:_sendReadingDay(self.ui.document.file, true)
+  end
   local will_start = self.ui.document and self.settings:syncEnabled() and not self.state.read_cache_started
   self.settings:debugLog(self.label .. ": onNetworkConnected - will start read cache = " .. tostring(will_start))
   if will_start then

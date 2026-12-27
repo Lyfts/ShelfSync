@@ -8,6 +8,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local BaseProvider = require("shelfsync/lib/common/base_provider")
 local Book = require("shelfsync/lib/common/book")
 local FABLE = require("shelfsync/lib/fable/constants")
+local getTimezone = require("shelfsync/lib/fable/timezone")
 
 -- Fable's shelving endpoint doesn't require an existing reading_progress
 -- entry to exist first (confirmed via HAR: book_lists/book succeeds
@@ -22,6 +23,46 @@ local Fable = setmetatable({
   retry_failed_progress = true,
 }, { __index = BaseProvider })
 Fable.__index = Fable
+
+function Fable:getTimezone()
+  return getTimezone() or "UTC"
+end
+
+-- Called only for a real forward page turn. Keep a pending day alongside the
+-- book so a same-day reconnect can retry, even if progress is already ahead.
+function Fable:recordReadingDay(filename)
+  local book_id = self.settings:readBookSetting(filename, "book_id")
+  if not book_id then return end
+  local day = os.date("%Y-%m-%d")
+  local saved = self.settings:readBookSetting(filename, "streak_day")
+  if not saved or saved.day ~= day or tostring(saved.book_id) ~= tostring(book_id) then
+    self.settings:updateBookSetting(filename, { streak_day = { day = day, book_id = book_id } })
+    return true
+  end
+  return not saved.sent
+end
+
+function Fable:hasPendingReadingDay(filename)
+  local saved = self.settings:readBookSetting(filename, "streak_day")
+  local book_id = self.settings:readBookSetting(filename, "book_id")
+  return saved and not saved.sent and saved.day == os.date("%Y-%m-%d")
+    and book_id and tostring(saved.book_id) == tostring(book_id) or false
+end
+
+function Fable:sendReadingDay(filename)
+  local saved = self.settings:readBookSetting(filename, "streak_day")
+  local book_id = self.settings:readBookSetting(filename, "book_id")
+  if not self:hasPendingReadingDay(filename) then return true end
+  local timezone = self:getTimezone()
+  if not self.api:markReadingDay(book_id, timezone) then return false end
+  -- The request may yield, so do not mark a newer reading or link as sent.
+  local latest = self.settings:readBookSetting(filename, "streak_day")
+  if latest and latest.day == saved.day and tostring(latest.book_id) == tostring(book_id)
+      and tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id) then
+    self.settings:updateBookSetting(filename, { streak_day = { day = saved.day, book_id = book_id, sent = true } })
+  end
+  return true
+end
 
 function Fable:linkBook(book, link_method)
   local filename = self.ui.document.file

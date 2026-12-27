@@ -3,6 +3,7 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+- (feat) Record Fable reading streaks when reading a linked book, including when another device is further ahead. If the device's time zone cannot be detected, use UTC. Same-day failures can be retried while the book is open; earlier days cannot be backdated.
 - (feat) Check Fable's current reading position before sending progress, including updates from other devices. If the position can't be checked, keep automatic updates for a later retry.
 - (feat) Add a Private toggle under StoryGraph’s Update status menu.
 - (feat) When a status is chosen from the "Update status" menu with Wi-Fi off, turn Wi-Fi on, wait for the connection, save the status and turn Wi-Fi off again, even without "Enable wifi on demand". On devices where ShelfSync can't control Wi-Fi, ask to turn it on instead, and say so if that's declined or it doesn't connect (all providers).
