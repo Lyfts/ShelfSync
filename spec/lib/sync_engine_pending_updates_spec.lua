@@ -681,6 +681,93 @@ describe("SyncEngine pending updates", function()
       assert.are.equal(33, pending(settings).progress.value)
     end)
 
+    describe("in progress tracking mode, with a position that couldn't be sent", function()
+      before_each(function()
+        settings:updateSetting(SETTING.SHARED.TRACK_METHOD, SETTING.TRACK.PROGRESS)
+        goOnline()
+        openBook()
+        current_page = 90
+        engine:onPageUpdate(current_page)
+        UIManager:_runUntil(mocks.Clock.now + 2)
+        hooks.updatePage = function() return true end
+        current_page = 150
+        engine:onPageUpdate(current_page)
+        UIManager:_runUntil(mocks.Clock.now + 2)
+        assert.are.same({ 90, 150 }, pagesSent())
+        assert.are.equal(90, remote.progress_pages)
+      end)
+
+      it("sends it once the book's closed", function()
+        closeBook()
+
+        assert.are.same({ 90, 150, 150 }, pagesSent())
+        assert.are.equal(150, remote.progress_pages)
+      end)
+
+      it("doesn't send it to a reading started on the site and found since", function()
+        remote.read_id, remote.progress_pages = 6, 0
+        engine.cache:cacheUserBook()
+
+        closeBook()
+
+        assert.are.same({ 90, 150 }, pagesSent())
+        assert.are.equal(0, remote.progress_pages)
+        assert.is_nil(pending(settings))
+      end)
+
+      it("keeps the reading it's from when that's not known on closing", function()
+        engine.state.book_status = {}
+        goOffline()
+        closeBook()
+        assert.are.equal(5, pending(settings).progress.read_id)
+
+        remote.read_id, remote.progress_pages = 6, 0
+        goOnline()
+        flushFromFileBrowser()
+
+        assert.are.same({ 90, 150 }, pagesSent())
+        assert.is_nil(pending(settings))
+      end)
+
+      it("keeps it when another book the file was linked to in the meantime is finished", function()
+        settings:updateBookSetting(FILE, { book_id = 43 })
+        engine.cache:cacheUserBook()
+        engine.cache:queueBookStatus(FILE, STATUS.FINISHED)
+        UIManager:_runUntilIdle()
+        assert.are.equal(STATUS.FINISHED, remote.status_id)
+
+        settings:updateBookSetting(FILE, { book_id = 42 })
+        remote.status_id = STATUS.READING
+        engine.cache:cacheUserBook()
+        closeBook()
+
+        assert.are.same({ 90, 150, 150 }, pagesSent())
+      end)
+    end)
+
+    it("doesn't send a background position to a reading found while it waited its turn", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      calls.updatePage = {}
+      queue(settings, OTHER_FILE, 50)
+      hooks.updatePage = function()
+        -- While another book's is being sent.
+        current_page = 150
+        engine:onPageUpdate(current_page)
+        UIManager:_runUntil(mocks.Clock.now + 2)
+        remote.read_id, remote.progress_pages = 6, 0
+        engine.cache:cacheUserBook()
+      end
+
+      engine:flushPendingUpdates()
+      UIManager:_runUntilIdle()
+
+      assert.are.equal(1, #calls.updatePage)
+      assert.are.equal(9, calls.updatePage[1].edition_id)
+      assert.is_nil(engine.state.unsent_progress)
+    end)
+
     it("sends a newly opened reader's live position after an older queued request finishes", function()
       queue(settings, FILE, 10)
       local tracking_during_request
@@ -3353,6 +3440,32 @@ describe("SyncEngine pending updates", function()
 
       assert.are.same({ GOODREADS_CONST.STATUS.FINISHED }, calls.updateUserBook)
       assert.are.same(sent, DocSettings:open(FILE):readSetting("goodreads").sent_progress)
+    end)
+
+    it("doesn't send a position behind the one sent after another book the file was linked to is finished", function()
+      local ui = newUi(document)
+      ReaderUI.instance = ui
+      local engine = goodreadsEngine(ui)
+      current_page = 180
+      engine:onReaderReady()
+      UIManager:_runUntilIdle()
+      engine.cache:refreshUserBook()
+      UIManager:_runUntilIdle()
+      assert.are.same({ 60 }, calls.updateProgress)
+
+      engine.settings:updateBookSetting(FILE, { book_id = "43" })
+      engine.cache:cacheUserBook()
+      engine.cache:queueBookStatus(FILE, GOODREADS_CONST.STATUS.FINISHED)
+      UIManager:_runUntilIdle()
+      assert.are.same({ GOODREADS_CONST.STATUS.FINISHED }, calls.updateUserBook)
+
+      engine.settings:updateBookSetting(FILE, { book_id = "42" })
+      shelf = GOODREADS_CONST.STATUS.READING
+      current_page = 150
+      engine.cache:refreshUserBook()
+      UIManager:_runUntilIdle()
+
+      assert.are.same({ 60 }, calls.updateProgress)
     end)
 
     it("drops queued progress older than a day, but still sends a queued finished status, dated when it was finished", function()

@@ -118,6 +118,16 @@ local function is_sign_in_page(body)
       and lower_body:find('name="email"', 1, true) ~= nil)
 end
 
+-- The homepage as shown when signed out: it links to the sign-in page, and to
+-- no profile. Only that page: others may link to sign-in, or not to a profile,
+-- while signed in.
+local function is_signed_out_homepage(url, body)
+  return is_goodreads_origin(url) and type(body) == "string"
+    and url:match("^%a+://[^/%?#]*/?([^%?#]*)") == ""
+    and not body:find("/user/show/%d+")
+    and body:find("/user/sign_in", 1, true) ~= nil
+end
+
 local GoodreadsApi = {
   enabled = true,
   settings = nil, -- Injected by main.lua
@@ -977,6 +987,7 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
       local expired_session = code == 401 or code == 403
         or is_sign_in_url(location) or is_sign_in_url(current_url)
         or is_sign_in_page(response_body)
+        or (code == 200 and is_signed_out_homepage(current_url, response_body))
       local refresh_reason = (waf_action or code == 202) and "WAF challenge"
         or (expired_session and "expired session")
       local session_replaced_while_request_was_in_flight = self.session_generation ~= sent_generation
@@ -1111,7 +1122,8 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
     -- with a 200), rather than as a 401 or a redirect to it.
     local redirect = headers["location"] or ""
     if code_num == 401 or is_sign_in_url(redirect)
-        or (is_goodreads_origin(url) and (is_sign_in_url(headers["x-final-url"]) or is_sign_in_page(response))) then
+        or (is_goodreads_origin(url) and (is_sign_in_url(headers["x-final-url"]) or is_sign_in_page(response)))
+        or (code_num == 200 and is_signed_out_homepage(headers["x-final-url"], response)) then
       -- Unless the cookie it went out with has been replaced since.
       if self.session_generation == sent_generation and saved_cookie(self) == sent_saved then
         forget_session(self)
@@ -1249,13 +1261,12 @@ function GoodreadsApi:refreshSession()
     logger.warn("Goodreads: couldn't load the homepage for a CSRF token - code=" .. tostring(code)
       .. " error=" .. tostring(request_error or (code == nil and html) or nil))
   end
-  if code == 200 and html and not html:find("/user/show/%d+")
-      and html:find("/user/sign_in", 1, true) then
-    -- The logged-out homepage: it still has a CSRF token, but a write sent
-    -- with it would just be rejected, so report the session instead.
-    logger.warn("Goodreads: homepage is signed out, session cookie rejected")
+  if request_error == "Unauthorized" then
+    -- request() has tried the cookie-refresher and reported the session. The
+    -- signed-out page may still have a CSRF token, but a write sent with it,
+    -- or one from before, would just be rejected.
+    logger.warn("Goodreads: signed out, session cookie rejected")
     self.last_csrf = nil
-    self:notifyAuthFailure()
     return nil, self.last_user_id
   end
   if code == 200 and html then

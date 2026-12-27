@@ -19,6 +19,7 @@
 - (fix) Leave Wi-Fi on after a status chosen from the "Update status" menu is saved while Wi-Fi is on. If "Enable wifi on demand" had turned it on in the background, it used to be turned off again once that finished.
 - (fix) Goodreads: a status change, removal or progress update that ends up on the sign-in page, as the session has expired, is no longer counted as saved.
 - (fix) Don't send a position saved to be sent later once the book has been finished and started again from the "Update status" menu, as it's from the earlier reading (all providers). Hardcover and Pagebound: nor if the book was started again on their site.
+- (fix) Goodreads: when the homepage shows that the session has expired, try Cookie Auto-Refresh, if it's set up, before reporting it and turning Goodreads syncing off.
 - (fix) Goodreads: the log no longer shows which books were looked up or updated in the addresses it lists, unless verbose logging is on.
 
 ## 1.8.6

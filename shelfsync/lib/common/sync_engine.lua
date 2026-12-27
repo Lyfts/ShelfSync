@@ -531,16 +531,21 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
   -- A background update that fails for lack of a network is kept for
   -- flushPendingUpdates; manual ones report the failure instead.
   local kept = superseded ~= nil or not (immediate and callback)
+  -- The reading it's from, which may not be the current one any more by the
+  -- time it's sent or queued.
+  local read_id = self:_currentReadId(book)
   local function queue()
     if kept then
-      self:_queueProgress(filename, currentBook(), value, update_type)
+      self:_queueProgress(filename, currentBook(), value, update_type, read_id)
     end
   end
 
   -- Until a background update is sent, closing the book can cancel it (see
   -- _queueClosingProgress). Once a later one, manual or not, is sent, it no
   -- longer needs to be.
-  local unsent = { value = value, update_type = update_type, book_id = book_id, edition_id = edition_id }
+  local unsent = {
+    value = value, update_type = update_type, book_id = book_id, edition_id = edition_id, read_id = read_id,
+  }
   local earlier_unsent = self.state.unsent_progress
   local earlier_synced = self.state.synced_progress
   if kept then
@@ -556,6 +561,12 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
     if self.state.book_status.status_id ~= self.constants.STATUS.READING
         or not (current_read or self.provider.allows_new_read) then
       return bail(_("Book is not currently marked as reading on " .. self.label))
+    end
+    -- Nor is it sent to a later reading, found while it waited.
+    if kept and self:_isOtherReading(read_id, current_read) then
+      logger.info(self.label .. ": Another reading was started since. Skipping auto-update.")
+      if self.state.unsent_progress == unsent then self.state.unsent_progress = nil end
+      return bail(_("Progress update cancelled"))
     end
     -- Nor can a background update undo progress sent while it waited, e.g.
     -- by a manual update.
@@ -631,16 +642,31 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
   end
 end
 
--- Queues the open book's position, with the reading it's from where that has an
--- ID (Hardcover, Pagebound), so it isn't sent to a later one started on the
--- site in the meantime. Not a finished reading's: that's what Hardcover may
--- still give for a book that's just been marked Currently Reading again.
-function SyncEngine:_queueProgress(filename, book, value, update_type)
+-- The ID of the reading `book` is on, if known (Hardcover, Pagebound). Not a
+-- finished reading's: that's what Hardcover may still give for a book that's
+-- just been marked Currently Reading again.
+function SyncEngine:_currentReadId(book)
   local status = self.state.book_status
   local reads = status.user_book_reads
   local read = reads and reads[#reads]
-  local known = read and not read.finished_at and book and tostring(status.book_id) == tostring(book.book_id)
-  self.settings.pending_updates:addProgress(filename, book, value, update_type, known and read.id or nil)
+  if read and not read.finished_at and book and tostring(status.book_id) == tostring(book.book_id) then
+    return read.id
+  end
+end
+
+-- Whether a position from the reading `read_id` is known not to be from
+-- `current_read`.
+function SyncEngine:_isOtherReading(read_id, current_read)
+  return read_id ~= nil and current_read ~= nil and current_read.id ~= nil
+    and tostring(read_id) ~= tostring(current_read.id)
+end
+
+-- Queues the open book's position, with the reading it's from where that has an
+-- ID, so it isn't sent to a later one started on the site in the meantime.
+-- `read_id` is given for a position from before now, whose reading may not be
+-- the current one.
+function SyncEngine:_queueProgress(filename, book, value, update_type, read_id)
+  self.settings.pending_updates:addProgress(filename, book, value, update_type, read_id or self:_currentReadId(book))
 end
 
 -- Where the site doesn't say how far a book's been read (Goodreads, Fable),
@@ -1195,6 +1221,7 @@ function SyncEngine:_queueClosingProgress(session_end)
   end
   local synced = forBook(self.state.synced_progress)
   local unsent = forBook(self.state.unsent_progress)
+  local read_id
   if self.settings:trackByTime() then
     if page == self.state.opened_page or (synced and synced.value == value and synced.update_type == update_type) then
       return
@@ -1204,16 +1231,17 @@ function SyncEngine:_queueClosingProgress(session_end)
   -- that's further than where the book was opened, or else a crossing that
   -- wasn't sent (cancelled by closing or a suspend, or failed).
   elseif synced or not (self.state.opened_page and page > self.state.opened_page) then
-    if not unsent then
+    -- Nor one from a reading before the one the book's on now.
+    if not unsent or self:_isOtherReading(unsent.read_id, { id = self:_currentReadId(book) }) then
       return
     end
-    value, update_type = unsent.value, unsent.update_type
+    value, update_type, read_id = unsent.value, unsent.update_type, unsent.read_id
   end
 
   if not self.provider:sendsProgress(value, update_type, filename) then
     return
   end
-  self:_queueProgress(filename, book, value, update_type)
+  self:_queueProgress(filename, book, value, update_type, read_id)
 end
 
 -- Sends queued updates, if any. Like other updates, this goes through
@@ -1314,8 +1342,7 @@ function SyncEngine:_sendPendingUpdate(filename)
     local reads = status.user_book_reads
     local current_read = reads and reads[#reads]
     local sendable = self.provider:canPushProgress(progress.update_type, filename)
-    local other_reading = progress.read_id and current_read and current_read.id
-      and tostring(progress.read_id) ~= tostring(current_read.id)
+    local other_reading = self:_isOtherReading(progress.read_id, current_read)
     if sendable and not status.status_id and not self.provider.has_reliable_status then
       -- e.g. a page that loaded without the user's shelf on it, so try again later.
       logger.info(self.label .. ": Keeping queued progress - the book's status couldn't be read")

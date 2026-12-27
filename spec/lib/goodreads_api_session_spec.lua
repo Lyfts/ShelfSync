@@ -418,6 +418,69 @@ describe("GoodreadsApi session cookies", function()
     assert.stub(api.notifyAuthFailure).was_called(1)
   end)
 
+  describe("when the homepage is signed out and the cookie-refresher is set up", function()
+    local signed_out = {
+      code = 200,
+      body = '<meta name="csrf-token" content="anon" /><a href="/user/sign_in">Sign in</a>',
+      headers = {},
+    }
+
+    before_each(function()
+      stub(api, "notifyAuthFailure")
+      settings_data.cookie_refresh_url = "http://127.0.0.1:5080"
+      settings_data.cookie_refresh_token = "refresh-token"
+      responses[1] = signed_out
+      responses[2] = { code = 200, body = "goodreads-session=refreshed" }
+    end)
+
+    it("refreshes the cookie and goes on with the change", function()
+      responses[3] = {
+        code = 200,
+        body = '<meta name="csrf-token" content="fresh-csrf"><a href="/user/show/123">',
+      }
+      responses[4] = { code = 302, headers = { location = "/review/list" } }
+
+      local result = api:removeRead("42")
+
+      assert.same({ id = "42" }, result)
+      assert.equals("http://127.0.0.1:5080/refresh", requests[2].url)
+      assert.is_truthy(requests[4].source:find("authenticity_token=fresh-csrf", 1, true))
+      assert.equals("goodreads-session=refreshed", sent_cookies[4])
+      assert.equals("goodreads-session=refreshed", settings_data.session_cookie)
+      assert.stub(api.notifyAuthFailure).was_not_called()
+    end)
+
+    it("reports the session, without sending the change, if it's still signed out", function()
+      api.last_csrf = "stale"
+      responses[3] = signed_out
+
+      assert.is_nil(api:removeRead("42"))
+
+      assert.equals(3, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+
+    it("reports the session, without sending the change, if the cookie-refresher fails", function()
+      responses[2] = { code = 500, body = "" }
+
+      assert.is_nil(api:removeRead("42"))
+
+      assert.equals(2, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+  end)
+
+  it("doesn't take another page that links to sign-in for a rejected cookie", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 200, body = '<a href="/user/sign_in">Sign in</a>', headers = {} }
+
+    local code, _, _, err = api:request("https://www.goodreads.com/book/show/1")
+
+    assert.equals(200, code)
+    assert.is_nil(err)
+    assert.stub(api.notifyAuthFailure).was_not_called()
+  end)
+
   local homepage = {
     code = 200,
     body = '<meta name="csrf-token" content="token" /><a href="/user/show/1">Me</a>',

@@ -78,10 +78,14 @@ end
 -- The open book, book_id, has been finished, started again or removed, so
 -- positions from before that say nothing about how far it's read next: what
 -- was sent doesn't count as ahead (see SyncEngine:sendProgressNow), and what
--- wasn't, also `queued` if given, is no longer to be.
+-- wasn't, also `queued` if given, is no longer to be. Positions for another
+-- book the file was linked to before are left alone.
 function Cache:_endReading(filename, book_id, queued)
-  if self.state.synced_progress then self.state.synced_progress.earlier_reading = true end
-  self.state.unsent_progress = nil
+  local function ended(progress)
+    return progress and tostring(progress.book_id) == tostring(book_id)
+  end
+  if ended(self.state.synced_progress) then self.state.synced_progress.earlier_reading = true end
+  if ended(self.state.unsent_progress) then self.state.unsent_progress = nil end
   self:forgetSentProgress(filename, book_id)
   if queued then self.settings.pending_updates:clearProgress(filename, queued) end
 end
