@@ -22,6 +22,7 @@
 - (fix) Goodreads: when the homepage shows that the session has expired, try Cookie Auto-Refresh, if it's set up, before reporting it and turning Goodreads syncing off.
 - (fix) When a book is finished and started again from the "Update status" menu without closing it, record where the new reading was left off, even if that's before the last position sent in the earlier one (all providers).
 - (fix) Goodreads: the log no longer shows which books were looked up or updated in the addresses it lists, unless verbose logging is on.
+- (fix) Include books finished through ShelfSync in the Pagebound reading goal for the year they were finished.
 
 ## 1.8.6
 - (fix) Send the page you're on, not the one the book was opened at, when pages were turned before the book's status was known, e.g. while reading offline. This affected "Sync immediately when opening a book" and the "Update progress" gestures.

@@ -17,7 +17,7 @@ package.loaded["ltn12"] = {
 package.loaded["json"] = {
   encode = function() return "{}" end,
   decode = decode,
-  util = { null = {} },
+  util = { null = {}, InitArray = function(values) return values end },
 }
 package.loaded["socketutil"] = {
   set_timeout = function() end,
@@ -74,5 +74,46 @@ describe("PageboundApi network transport failures", function()
     assert.is_nil(code)
     assert.is_truthy(err and err:find(transport_error, 1, true))
     assert.is_false(notified)
+  end)
+end)
+
+describe("PageboundApi status updates and reading goals", function()
+  local original_find, original_request
+  local existing, payload, method
+
+  before_each(function()
+    original_find, original_request = PageboundApi.findUserBook, PageboundApi.request
+    PageboundApi.settings = nil
+    existing = { id = "entry", user_book_uuid = "entry", status_id = 2, challenge_year = 2020 }
+    PageboundApi.findUserBook = function() return existing end
+    PageboundApi.request = function(_, _, request_method, body)
+      method, payload = request_method, body
+      return 200
+    end
+  end)
+
+  after_each(function()
+    PageboundApi.findUserBook, PageboundApi.request = original_find, original_request
+  end)
+
+  it("includes a finished book in the goal for the finished date's year", function()
+    local status = require("shelfsync/lib/pagebound/constants").STATUS
+    PageboundApi:updateUserBook(123, status.FINISHED, nil, "book")
+    assert.are.equal("PUT", method)
+    assert.are.equal(tonumber(payload.finished_reading_at:match("(%d%d%d%d)$")), payload.challenge_year)
+  end)
+
+  it("sets the goal year when creating a finished book", function()
+    existing = {}
+    local status = require("shelfsync/lib/pagebound/constants").STATUS
+    PageboundApi:updateUserBook(123, status.FINISHED, nil, "book")
+    assert.are.equal("POST", method)
+    assert.are.equal(tonumber(payload.finished_reading_at:match("(%d%d%d%d)$")), payload.challenge_year)
+  end)
+
+  it("preserves the goal year for other status updates", function()
+    local status = require("shelfsync/lib/pagebound/constants").STATUS
+    PageboundApi:updateUserBook(123, status.READING, nil, "book")
+    assert.are.equal(2020, payload.challenge_year)
   end)
 end)

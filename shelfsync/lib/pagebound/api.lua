@@ -667,7 +667,9 @@ local function status_payload(status_id, existing)
     date = (existing and existing.date_added) or today,
     started_reading_at = started_at or "",
     finished_reading_at = finished_at or "",
-    challenge_year = existing and existing.challenge_year or json.util.null,
+    -- Finishing a book opts it into the goal for its finished date's year.
+    challenge_year = status_id == PAGEBOUND.STATUS.FINISHED and tonumber(today:match("(%d%d%d%d)$"))
+      or (existing and existing.challenge_year) or json.util.null,
     format = (existing and existing.format) or "print",
     tracking_mode = (existing and existing.tracking_mode) or "pages",
     -- Captured Pagebound status create/update calls leave this blank. Progress
