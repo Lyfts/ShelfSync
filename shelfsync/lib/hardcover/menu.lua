@@ -14,6 +14,7 @@ local SpinWidget = require("ui/widget/spinwidget")
 local _t = require("shelfsync/lib/common/table_util")
 
 local HARDCOVER = require("shelfsync/lib/hardcover/constants")
+local StatusMenu = require("shelfsync/lib/common/status_menu")
 local ICON = require("shelfsync/lib/common/constants/icons")
 local SETTING = require("shelfsync/lib/common/constants/settings")
 
@@ -173,9 +174,7 @@ function HardcoverMenu:getSubMenuItems(book_view)
         return self.settings:bookLinked()
       end,
       sub_item_table_func = function()
-        self.cache:cacheUserBook()
-
-        return self:getStatusSubMenuItems()
+        return StatusMenu.subItems(self, HARDCOVER.STATUS_NAME)
       end,
       separator = true
     },
@@ -220,15 +219,15 @@ function HardcoverMenu:_statusMenuItem(icon, status_id)
       self.dialog_manager:maybeConfirm({
         text = ("Mark book as %s?"):format(HARDCOVER.STATUS_NAME[status_id]),
         ok_callback = function()
-          self.cache:queueBookStatus(self.ui.document.file, status_id, function(saved)
-            if not saved then
-              self.dialog_manager:showError("Book status could not be updated")
-            end
+          self.cache:queueBookStatus(self.ui.document.file, status_id, function(saved, wifi_error)
+            self.dialog_manager:showStatusResult(saved,
+              ("Marked as %s"):format(HARDCOVER.STATUS_NAME[status_id]),
+              "Book status could not be updated", wifi_error)
             if menu_instance.item_table == item_table then
               menu_instance.item_table = self:getStatusSubMenuItems()
               menu_instance:updateItems()
             end
-          end)
+          end, true)
         end,
         no_confirm_callback = function()
           menu_instance:updateItems()
@@ -292,14 +291,14 @@ function HardcoverMenu:getStatusSubMenuItems()
         self.dialog_manager:maybeConfirm({
           text = "Remove current book status?",
           ok_callback = function()
-            self.cache:queueBookRemoval(self.ui.document.file, function(removed)
-              if not removed then
-                self.dialog_manager:showError("Book status could not be removed")
-              elseif menu_instance.item_table == item_table then
+            self.cache:queueBookRemoval(self.ui.document.file, function(removed, wifi_error)
+              self.dialog_manager:showStatusResult(removed, "Book status removed",
+                "Book status could not be removed", wifi_error)
+              if removed and menu_instance.item_table == item_table then
                 menu_instance.item_table = self:getStatusSubMenuItems()
                 menu_instance:updateItems()
               end
-            end)
+            end, true)
           end
         })
       end,

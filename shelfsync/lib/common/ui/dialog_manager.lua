@@ -8,6 +8,8 @@ local InfoMessage = require("ui/widget/infomessage")
 local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
+local logger = require("shelfsync/lib/common/safe_logger")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 
 local JournalDialog = require("shelfsync/lib/common/ui/journal_dialog")
 local SearchDialog = require("shelfsync/lib/common/ui/search_dialog")
@@ -60,8 +62,10 @@ function DialogManager:maybeConfirm(options)
   local manual_confirm_callback = options.no_confirm_callback
   options.no_confirm_callback = nil
 
+  logger.info(tostring(self.label) .. ": menu action chosen, confirm=" .. tostring(self.settings:menuConfirm()))
   if self.settings:menuConfirm() then
     options.ok_callback = function()
+      logger.info(tostring(self.label) .. ": menu action confirmed")
       original_callback()
       if manual_confirm_callback then
         manual_confirm_callback()
@@ -227,12 +231,28 @@ function DialogManager:journalEntryForm(text, document, page, remote_pages, init
   end)
 end
 
-function DialogManager:showError(err)
+function DialogManager:showError(err, timeout)
   UIManager:show(InfoMessage:new {
     text = err,
     icon = "notice-warning",
-    timeout = 2
+    timeout = timeout or 2
   })
+end
+
+-- Reports how a status change chosen in a menu went (see
+-- Cache:queueBookStatus/queueBookRemoval): `success_text` when it was saved,
+-- otherwise `failure_text`, with why if there was no connection for it. It
+-- replaces the steps shown on the way, and stays up until it's tapped or
+-- Wi-Fi being turned off again is added below it, as it can come a while
+-- after the tap (see StatusMessage).
+function DialogManager:showStatusResult(saved, success_text, failure_text, wifi_error)
+  if saved then
+    StatusMessage.result(self.label, _(success_text))
+  elseif wifi_error then
+    StatusMessage.result(self.label, _(failure_text) .. " (" .. tostring(wifi_error) .. ")", true)
+  else
+    StatusMessage.result(self.label, _(failure_text), true)
+  end
 end
 
 return DialogManager

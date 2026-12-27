@@ -47,7 +47,8 @@ local function entryFor(updates, filename, book)
 end
 
 -- `book` is nil when updates aren't synced for filename; nothing's queued then.
-function PendingUpdates:addProgress(filename, book, value, update_type)
+-- `read_id` is the reading it's from, if known (see SyncEngine:_queueProgress).
+function PendingUpdates:addProgress(filename, book, value, update_type, read_id)
   if not book then return end
   local file, updates = self:_load()
   entryFor(updates, filename, book).progress = {
@@ -55,6 +56,7 @@ function PendingUpdates:addProgress(filename, book, value, update_type)
     update_type = update_type,
     -- Progress, unlike finished, is specific to the edition.
     edition_id = book.edition_id,
+    read_id = read_id,
     queued_at = os.time(),
   }
   save(file, updates)
