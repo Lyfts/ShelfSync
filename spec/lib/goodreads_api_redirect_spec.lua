@@ -22,6 +22,8 @@ describe("GoodreadsApi:request redirect credentials", function()
       settings = {
         readSetting = function(_, key) return settings_data[key] end,
         updateSetting = function(_, key, value) settings_data[key] = value end,
+        debugLog = function() end,
+        debugWarn = function() end,
       },
     }, { __index = Api })
 

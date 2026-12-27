@@ -18,6 +18,8 @@
 - (fix) Keep the book's known status ticked in the "Update status" menu, with "Remove" available, when the menu is opened with Wi-Fi off. Opening it offline used to clear the status until Wi-Fi came back on (all providers).
 - (fix) Leave Wi-Fi on after a status chosen from the "Update status" menu is saved while Wi-Fi is on. If "Enable wifi on demand" had turned it on in the background, it used to be turned off again once that finished.
 - (fix) Goodreads: a status change, removal or progress update that ends up on the sign-in page, as the session has expired, is no longer counted as saved.
+- (fix) Don't send a position saved to be sent later once the book has been finished and started again from the "Update status" menu, as it's from the earlier reading (all providers). Hardcover and Pagebound: nor if the book was started again on their site.
+- (fix) Goodreads: the log no longer shows which books were looked up or updated in the addresses it lists, unless verbose logging is on.
 
 ## 1.8.6
 - (fix) Send the page you're on, not the one the book was opened at, when pages were turned before the book's status was known, e.g. while reading offline. This affected "Sync immediately when opening a book" and the "Update progress" gestures.

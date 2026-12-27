@@ -284,7 +284,10 @@ describe("SyncEngine pending updates", function()
           id = remote.id,
           book_id = book_id,
           status_id = remote.status_id,
-          user_book_reads = { { id = 5, progress_pages = remote.progress_pages, started_at = "2026-10-01" } },
+          user_book_reads = { {
+            id = remote.read_id or 5, progress_pages = remote.progress_pages, started_at = "2026-10-01",
+            finished_at = remote.read_finished_at,
+          } },
         }
       end
       api = setmetatable({
@@ -1991,6 +1994,36 @@ describe("SyncEngine pending updates", function()
 
         assert.are.same({ 150, 180 }, pagesSent())
       end)
+
+      it("drops it if the book's been started again on the site before it's sent", function()
+        remote.read_id, remote.progress_pages = 6, 0
+
+        closeBook()
+
+        assert.are.same({ 150 }, pagesSent())
+        assert.are.equal(0, remote.progress_pages)
+        assert.is_nil(pending(settings))
+      end)
+    end)
+
+    it("still sends a position kept when only the finished reading before it was known", function()
+      goOnline()
+      remote.status_id, remote.read_finished_at = STATUS.FINISHED, "2026-10-20"
+      current_page = 150
+      openBook()
+      UIManager:_runUntilIdle()
+      hooks.updatePage = function() return true end
+      -- As Hardcover may, the reply doesn't list the new reading yet.
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+      UIManager:_runUntilIdle()
+      assert.are.equal(50, pending(settings).progress.value)
+      remote.read_id, remote.read_finished_at, remote.progress_pages = 6, nil, 0
+
+      closeBook()
+
+      assert.are.same({ 150, 150 }, pagesSent())
+      assert.are.equal(6, calls.updatePage[2].read_id)
+      assert.is_nil(pending(settings))
     end)
 
     describe("with \"Sync only when a reading session ends\" on", function()
@@ -2013,6 +2046,22 @@ describe("SyncEngine pending updates", function()
 
         closeBook()
         assert.are.same({ 150 }, pagesSent())
+      end)
+
+      it("doesn't send a position queued before the book was finished and started again from the menu", function()
+        queue(settings, FILE, 50)
+        openBook()
+        UIManager:_runUntilIdle()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+        closeBook()
+
+        assert.are.equal(STATUS.READING, remote.status_id)
+        assert.are.same({}, pagesSent())
+        assert.is_nil(pending(settings))
       end)
 
       it("doesn't send the position after a status set from the menu, only once the book's closed", function()
@@ -2146,6 +2195,22 @@ describe("SyncEngine pending updates", function()
 
         assert.are.same({ 150 }, pagesSent())
       end)
+
+      for _, choice in ipairs({ HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED], "Remove" }) do
+        it("still goes by it after \"" .. choice .. "\" for another book the file was linked to", function()
+          engine.settings:updateBookSetting(FILE, { book_id = 43, edition_id = 9 })
+          chooseFromMenu(choice)
+          UIManager:_runUntilIdle()
+          engine.settings:updateBookSetting(FILE, { book_id = 42, edition_id = 7 })
+          remote.id, remote.status_id = 99, STATUS.READING
+          reopenFurtherBack()
+
+          openStatusMenu()
+          UIManager:_runUntilIdle()
+
+          assert.are.same({}, pagesSent())
+        end)
+      end
 
       it("sends it when the book's added again after its status was removed", function()
         removeBook()
@@ -3277,6 +3342,17 @@ describe("SyncEngine pending updates", function()
       flushFromFileBrowser()
       assert.are.same({ GOODREADS_CONST.STATUS.FINISHED }, calls.updateUserBook)
       assert.is_nil(sentProgress())
+    end)
+
+    it("keeps what it remembered for another book the file was linked to when this one's finished", function()
+      local sent = { value = 40, update_type = "percentage", book_id = "43" }
+      settings:updateBookSetting(FILE, { sent_progress = sent })
+
+      queue(settings, FILE, nil, true)
+      flushFromFileBrowser()
+
+      assert.are.same({ GOODREADS_CONST.STATUS.FINISHED }, calls.updateUserBook)
+      assert.are.same(sent, DocSettings:open(FILE):readSetting("goodreads").sent_progress)
     end)
 
     it("drops queued progress older than a day, but still sends a queued finished status, dated when it was finished", function()

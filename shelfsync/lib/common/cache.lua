@@ -63,13 +63,27 @@ function Cache:serializeUpdate(callback, interactive, _asked)
   self.wifi:withWifi(drain, interactive)
 end
 
--- Drops the last position sent that's kept in filename's settings (see
--- SyncEngine:_rememberSentProgress), once it no longer says how far the book's
--- been read: it's been finished, is being read again, or was removed.
-function Cache:forgetSentProgress(filename)
-  if self.provider.has_remote_progress == false and self.settings:readBookSetting(filename, "sent_progress") then
+-- Drops the last position sent for book_id that's kept in filename's settings
+-- (see SyncEngine:_rememberSentProgress), once it no longer says how far the
+-- book's been read: it's been finished, is being read again, or was removed.
+-- One for another book the file was linked to still does.
+function Cache:forgetSentProgress(filename, book_id)
+  if self.provider.has_remote_progress ~= false then return end
+  local sent = self.settings:readBookSetting(filename, "sent_progress")
+  if sent and tostring(sent.book_id) == tostring(book_id) then
     self.settings:updateBookSetting(filename, { _delete = { "sent_progress" } })
   end
+end
+
+-- The open book, book_id, has been finished, started again or removed, so
+-- positions from before that say nothing about how far it's read next: what
+-- was sent doesn't count as ahead (see SyncEngine:sendProgressNow), and what
+-- wasn't, also `queued` if given, is no longer to be.
+function Cache:_endReading(filename, book_id, queued)
+  if self.state.synced_progress then self.state.synced_progress.earlier_reading = true end
+  self.state.unsent_progress = nil
+  self:forgetSentProgress(filename, book_id)
+  if queued then self.settings.pending_updates:clearProgress(filename, queued) end
 end
 
 -- Returns whether the provider accepted the new status. Once a finished
@@ -82,20 +96,18 @@ function Cache:updateBookStatus(filename, status, ...)
   local settings = self.settings:readBookSettings(filename)
   local book_id = settings.book_id
   if not book_id or not self.settings:providerEnabled() then return false end
-  local pending = status == STATUS.FINISHED and self.settings.pending_updates:get(filename, settings)
+  local queued = self.settings.pending_updates:get(filename, settings)
+  local pending = status == STATUS.FINISHED and queued
   local result = self.provider:updateUserBookFor(settings, status, ...)
   local linked = tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id)
   -- A change that failed (e.g. Goodreads' bot check) leaves the status
   -- that was known: forgetting it would stop progress being sent, and leave
   -- nothing ticked in "Update status".
   if linked and result then
-    -- Reading it again: what was sent last time doesn't count as ahead (see
-    -- SyncEngine:sendProgressNow).
-    local again = status == STATUS.READING and self.state.book_status.status_id == STATUS.FINISHED
-    if again and self.state.synced_progress then
-      self.state.synced_progress.earlier_reading = true
+    if status == STATUS.FINISHED
+        or status == STATUS.READING and self.state.book_status.status_id == STATUS.FINISHED then
+      self:_endReading(filename, book_id, queued)
     end
-    if again or status == STATUS.FINISHED then self:forgetSentProgress(filename) end
     self.state.removed_book_id = nil
     self.state.book_status = result
     self.state.locally_finished_book_id = status == STATUS.FINISHED
@@ -197,10 +209,7 @@ function Cache:queueBookRemoval(filename, callback, interactive)
           -- And so isn't marked Currently Reading again by opening "Update
           -- status" (see queueReadingIfNoStatus).
           self.state.removed_book_id = tostring(book_id)
-          -- The position went with it, so if it's added again, what was sent
-          -- before doesn't count as there.
-          if self.state.synced_progress then self.state.synced_progress.earlier_reading = true end
-          self:forgetSentProgress(filename)
+          self:_endReading(filename, book_id)
           removed = true
         end
       end

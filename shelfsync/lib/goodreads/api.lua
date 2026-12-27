@@ -96,6 +96,12 @@ local function resolve_redirect(current_url, location)
   return origin .. directory .. location
 end
 
+-- url without the IDs in its path (/book/show/123-title) or its query, for the
+-- normal log.
+local function without_ids(url)
+  return (url:gsub("%?.*", "?[query]"):gsub("/%d[^/?#]*", "/[id]"))
+end
+
 local function is_sign_in_url(url)
   if type(url) ~= "string" then return false end
   -- Only the path: a search query could contain "signin" too.
@@ -958,10 +964,15 @@ function GoodreadsApi:request(url, method, data, custom_headers, request_options
       local is_redirect = code == 301 or code == 302 or code == 303 or code == 307 or code == 308
         or (code == 200 and location and location ~= current_url)
       local waf_action = _headers and _headers["x-amzn-waf-action"]
-      logger.info("Goodreads: hop " .. hop .. " url=" .. current_url .. " code=" .. tostring(code)
-        .. " location=" .. tostring(location) .. " set_cookie=" .. tostring(set_cookie ~= nil)
+      -- Which book it's for is only logged when verbose.
+      logger.info("Goodreads: hop " .. hop .. " url=" .. without_ids(current_url) .. " code=" .. tostring(code)
+        .. " location=" .. without_ids(tostring(location)) .. " set_cookie=" .. tostring(set_cookie ~= nil)
         .. " waf_action=" .. tostring(waf_action) .. " content_type=" .. tostring(content_type)
         .. " response_length=" .. #response_body)
+      if self.settings then
+        self.settings:debugLog("Goodreads: hop " .. hop .. " full url=" .. current_url
+          .. " location=" .. tostring(location))
+      end
       local cookie_retry_now = false
       local expired_session = code == 401 or code == 403
         or is_sign_in_url(location) or is_sign_in_url(current_url)

@@ -543,6 +543,30 @@ describe("GoodreadsApi session cookies", function()
     end)
   end)
 
+  it("only names the book in the verbose log when its page is read after a progress update", function()
+    local logged, verbose = {}, {}
+    stub(logger, "info", function(text) table.insert(logged, text) end)
+    stub(logger, "warn", function(text) table.insert(logged, text) end)
+    finally(function()
+      logger.info:revert()
+      logger.warn:revert()
+    end)
+    api.settings.debugLog = function(_, text) table.insert(verbose, text) end
+    responses[1] = homepage
+    responses[2] = { code = 200, body = "{}", headers = {} }
+    responses[3] = { code = 302, headers = { location = "/book/show/286957-some-title?ref=some-title" } }
+    responses[4] = { code = 200, body = "page", headers = {} }
+
+    api:updateProgress("286957", 33, "percent")
+
+    assert.equals(4, #requests)
+    local log = table.concat(logged, "\n")
+    assert.is_truthy(log:find("url=https://www.goodreads.com/book/show/[id] code=302", 1, true))
+    assert.is_nil(log:find("286957", 1, true))
+    assert.is_nil(log:find("some-title", 1, true))
+    assert.is_truthy(table.concat(verbose, "\n"):find("/book/show/286957-some-title?ref=some-title", 1, true))
+  end)
+
   it("has no failure reason once a request gets through", function()
     responses[1] = bot_check
     api:updateProgress("286957", 33, "percent")
