@@ -16,8 +16,10 @@ local FABLE = require("shelfsync/lib/fable/constants")
 -- findUserBook came back with no user_book_reads to key off of.
 local Fable = setmetatable({
   allows_new_read = true,
-  -- See getRemoteProgress.
+  -- Keep the one-day limit on queued writes: a lookup can be unavailable or
+  -- stale, and Fable does not expose a reading identifier to detect rereads.
   has_remote_progress = false,
+  retry_failed_progress = true,
 }, { __index = BaseProvider })
 Fable.__index = Fable
 
@@ -76,15 +78,36 @@ function Fable:linkBook(book, link_method)
   return true
 end
 
--- Fable's book-detail endpoint has no reading-position field either (only
--- shelf status, see api.lua's findUserBook), same situation as Goodreads --
--- there's no remote progress signal to compare a local push against.
-function Fable:getRemoteProgress(_status, _update_type)
-  return 0
+function Fable:_remoteProgress(status, update_type, filename)
+  local progress = status and status.reading_progress
+  if not progress then return nil end
+  local percent = tonumber(progress.current_percentage)
+  local page, total = tonumber(progress.current_page), tonumber(progress.page_count)
+  if update_type == "pages" then
+    local local_total = tonumber(self.settings:pages(filename))
+    if page and total and local_total and total == local_total then return page end
+    if page and total and total > 0 and local_total and local_total > 0 then
+      return math.ceil(page * local_total / total)
+    end
+    if percent and local_total and local_total > 0 then
+      return math.ceil(percent * local_total / 100)
+    end
+    return nil
+  end
+  if page and total and total > 0 then return math.ceil(page * 100 / total) end
+  return percent
 end
 
-function Fable:getRemotePercent(_status)
-  return nil
+function Fable:getRemoteProgress(status, update_type, filename)
+  return self:_remoteProgress(status, update_type, filename) or 0
+end
+
+function Fable:getRemotePercent(status)
+  local progress = status and status.reading_progress
+  if not progress then return nil end
+  local percent = tonumber(progress.current_percentage)
+  local page, total = tonumber(progress.current_page), tonumber(progress.page_count)
+  return percent or (page and total and total > 0 and math.floor(page * 100 / total)) or nil
 end
 
 -- Writes a progress update to Fable and returns the refreshed status, or nil
@@ -100,6 +123,18 @@ function Fable:pushProgress(_current_read, value, update_type, filename)
 
   local pages = update_type == "pages"
     and self.settings:readBookSetting(filename, "pages")
+  -- Compare immediately before the write, including queued updates, because
+  -- the position cached when the book opened may now be out of date.
+  local progress, err = self.api:findReadingProgress(book_id)
+  if not progress then return nil, err end
+  local current = { id = book_id, book_id = book_id, status_id = FABLE.STATUS.READING, reading_progress = progress }
+  local remote = self:_remoteProgress(current, update_type, filename)
+  if remote == nil then
+    return nil, "Fable did not return a usable reading position"
+  end
+  if value < remote then
+    return current, _("Reading progress on Fable is already ahead"), true
+  end
   local result = self.api:updateProgress(book_id, value, update_type, pages)
   if not result then
     return nil

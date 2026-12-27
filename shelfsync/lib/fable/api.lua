@@ -419,11 +419,42 @@ function FableApi:findUserBook(book_id, _user_id)
 
   local status = _t.dig(data, "response", "status")
 
-  return {
+  local result = {
     id = book_id,
     book_id = book_id,
     status_id = STATUS_BY_SYSTEM_TYPE[status],
   }
+  if result.status_id == FABLE.STATUS.READING then
+    result.reading_progress = self:findReadingProgress(book_id)
+  end
+  return result
+end
+
+-- The reading list is paginated. Only follow offsets on our own API, never a
+-- server-provided URL directly (request attaches the user's credentials).
+function FableApi:findReadingProgress(book_id)
+  local offset, seen = 0, {}
+  while not seen[offset] do
+    seen[offset] = true
+    local code, data = self:request("/api/v2/reading?limit=10&offset=" .. offset, "GET")
+    if code ~= 200 or type(data) ~= "table" or type(data.books) ~= "table" then
+      return nil, "Failed to fetch Fable reading progress"
+    end
+    for _, book in ipairs(data.books) do
+      if tostring(book.id) == tostring(book_id) then
+        if type(book.reading_progress) == "table" then return book.reading_progress end
+        return nil, "Fable did not return reading progress for this book"
+      end
+    end
+    if not data.next or (json.util and data.next == json.util.null) then
+      return nil, "Book not found in Fable's reading list"
+    end
+    if type(data.next) ~= "string" then return nil, "Invalid Fable reading list pagination" end
+    local next_offset = tonumber(data.next:match("[?&]offset=(%d+)"))
+    if not next_offset or next_offset <= offset then return nil, "Invalid Fable reading list pagination" end
+    offset = next_offset
+  end
+  return nil, "Invalid Fable reading list pagination"
 end
 
 -- Fable's own book/search-result page_count is always null (see

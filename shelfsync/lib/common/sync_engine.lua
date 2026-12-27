@@ -586,7 +586,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
       return bail(wifi_error)
     end
     local pending = self.settings.pending_updates:get(filename, self:_syncedBook(filename))
-    local result, reason = self.provider:pushProgress(current_read, value, update_type, filename)
+    local result, reason, skipped = self.provider:pushProgress(current_read, value, update_type, filename)
     if result then
       -- Sent, even if it's been cancelled since (e.g. by a suspend), so
       -- closing the book doesn't queue it again.
@@ -619,13 +619,13 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
           and tostring(queued.book_id) == tostring(book_id) and tostring(progress.edition_id) == tostring(edition_id) then
         self.settings.pending_updates:clearProgress(filename, queued)
       end
-    elseif superseded or not NetworkManager:isConnected() then
+    elseif superseded or self.provider.retry_failed_progress or not NetworkManager:isConnected() then
       -- What follows from a status change is also kept if it's rejected (e.g.
       -- by Goodreads' bot check), as no page turn may come to send it again.
       queue()
     end
     if callback then
-      callback(result, reason)
+      callback(not skipped and result or nil, reason)
     end
     self:flushPendingUpdates()
   end
