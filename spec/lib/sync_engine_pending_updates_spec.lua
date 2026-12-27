@@ -745,6 +745,30 @@ describe("SyncEngine pending updates", function()
       end)
     end)
 
+    it("in progress tracking mode, queues the closing position of a book finished and started again since one was sent", function()
+      settings:updateSetting(SETTING.SHARED.TRACK_METHOD, SETTING.TRACK.PROGRESS)
+      goOnline()
+      openBook()
+      current_page = 150
+      engine:onPageUpdate(current_page)
+      UIManager:_runUntil(mocks.Clock.now + 2)
+      assert.are.same({ 150 }, pagesSent())
+
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+      UIManager:_runUntilIdle()
+      -- Started again at the beginning, where there's nothing to send yet.
+      current_page = 1
+      chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+      UIManager:_runUntilIdle()
+      assert.are.same({ 150 }, pagesSent())
+      remote.read_id, remote.progress_pages = 6, 0
+      engine.cache:cacheUserBook()
+      current_page = 15
+      closeBook()
+
+      assert.are.same({ 150, 15 }, pagesSent())
+    end)
+
     it("doesn't send a background position to a reading found while it waited its turn", function()
       goOnline()
       openBook()
@@ -2149,6 +2173,29 @@ describe("SyncEngine pending updates", function()
         assert.are.equal(STATUS.READING, remote.status_id)
         assert.are.same({}, pagesSent())
         assert.is_nil(pending(settings))
+      end)
+
+      it("sends a position from a book started again from the menu that's behind one sent before it was finished", function()
+        openBook()
+        UIManager:_runUntilIdle()
+        current_page = 150
+        engine:onSuspend()
+        UIManager:_runUntilIdle()
+        assert.are.same({ 150 }, pagesSent())
+        engine:onResume()
+        UIManager:_runUntilIdle()
+
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.FINISHED])
+        UIManager:_runUntilIdle()
+        chooseFromMenu(HARDCOVER_CONST.STATUS_NAME[STATUS.READING])
+        UIManager:_runUntilIdle()
+        -- The new reading.
+        remote.read_id, remote.progress_pages = 6, 0
+        engine.cache:cacheUserBook()
+        current_page = 60
+        closeBook()
+
+        assert.are.same({ 150, 60 }, pagesSent())
       end)
 
       it("doesn't send the position after a status set from the menu, only once the book's closed", function()

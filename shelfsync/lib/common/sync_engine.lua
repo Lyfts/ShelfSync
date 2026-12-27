@@ -1176,7 +1176,10 @@ function SyncEngine:_sessionEndProgress()
     end
   end
   local synced = forBook(self.state.synced_progress)
-  if synced and synced.update_type == update_type and value <= synced.value then return end
+  -- One sent before the book was finished and started again doesn't count.
+  if synced and not synced.earlier_reading and synced.update_type == update_type and value <= synced.value then
+    return
+  end
   local remote = self.provider:getRemoteProgress(self.state.book_status, update_type)
   if remote and value <= remote then return end
   if not self.provider:sendsProgress(value, update_type, filename) then return end
@@ -1220,6 +1223,8 @@ function SyncEngine:_queueClosingProgress(session_end)
     end
   end
   local synced = forBook(self.state.synced_progress)
+  -- Sent before the book was finished and started again.
+  if synced and synced.earlier_reading then synced = nil end
   local unsent = forBook(self.state.unsent_progress)
   local read_id
   if self.settings:trackByTime() then
