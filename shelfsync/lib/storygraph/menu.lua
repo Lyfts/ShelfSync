@@ -237,6 +237,26 @@ function StoryGraphMenu:getStatusSubMenuItems()
       keep_menu_open = true,
     },
     {
+      text = _("Private"),
+      enabled_func = function()
+        return self:isActive() and self.state.book_status.id ~= nil
+          and self.state.book_status.is_private ~= nil
+      end,
+      checked_func = function()
+        return self.state.book_status.is_private == true
+      end,
+      callback = function(menu_instance)
+        local new_status = not self.state.book_status.is_private
+        if self.api:setPrivate(self.state.book_status.id, new_status) then
+          self.state.book_status.is_private = new_status
+          menu_instance:updateItems()
+        else
+          self.dialog_manager:showError(_("Book privacy could not be updated"))
+        end
+      end,
+      keep_menu_open = true,
+    },
+    {
       text = _("Owned"),
       enabled_func = function()
         return self:isActive() and self.state.book_status.id ~= nil

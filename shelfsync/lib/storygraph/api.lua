@@ -645,7 +645,10 @@ function StoryGraphApi:findUserBook(book_id, user_id, is_recursion)
   -- this page's markup (unquoted data-book-id attributes, nested SVGs), so
   -- this is matched directly against the raw HTML rather than via
   -- root:select(...) -- mirrors the existing bar_pct fallback below.
-  local status_text_raw = html:match('class="read%-status%-label[^"]*"[^>]*>%s*([^<]-)%s*</button>')
+  local status_text_raw = html:match('class="read%-status%-label[^"]*"[^>]*>(.-)</button>')
+  if status_text_raw then
+    status_text_raw = status_text_raw:gsub('<[^>]->', ''):match('^%s*(.-)%s*$')
+  end
   local status_btn = status_text_raw ~= nil
   if label_pos and not status_btn then
     logger.warn("StoryGraph: DEBUG 'read-status-label' substring present but strict regex did not match it")
@@ -713,7 +716,9 @@ function StoryGraphApi:findUserBook(book_id, user_id, is_recursion)
   local selected_type = html:match('name="read_status%[progress_type%]"[^>]*>.-<option selected="selected" value="([^"]+)"')
   if selected_type then progress_type = selected_type end
 
-  local bar_pct = html:match("edit%-progress[^>]*>%s*<div[^>]*style=\"width:%s*(%d+)%%\"")
+  local progress_button = html:match('class="[^"]*edit%-progress[^"]*"[^>]*>(.-)</button>')
+  local bar_pct = (progress_button and progress_button:match('style="width:%s*(%d+)%%'))
+    or html:match('edit%-progress[^>]*>%s*<div[^>]*style="width:%s*(%d+)%%"')
   if bar_pct then
     last_reached_percent = tonumber(bar_pct) or 0
     logger.info("StoryGraph: progress from bar = " .. last_reached_percent .. "%")
@@ -774,6 +779,13 @@ function StoryGraphApi:findUserBook(book_id, user_id, is_recursion)
         started_at = os.date("%Y-%m-%d"),
       }
     },
+    is_private = (function()
+      local action = html:match('action="(/toggle%-book%-privacy%.js%?[^"]+)"')
+      local target = action and action:match('[&;]private=(%a+)')
+      if target == "true" then return false end
+      if target == "false" then return true end
+      return nil
+    end)(),
     is_owned = root:select(".remove-from-owned-link")[1] ~= nil,
     is_favorite = root:select(".remove-from-favorites-link")[1] ~= nil,
     can_review = false,
@@ -1140,6 +1152,27 @@ function StoryGraphApi:removeRead(user_book_id)
   end
   return nil
 end
+-- Set an explicit target rather than toggling blindly when the cached page is stale.
+function StoryGraphApi:setPrivate(book_id, private)
+  local book_url = base_url .. "/books/" .. book_id
+  local code, html = self:request(book_url, "GET")
+  if code ~= 200 or not html then return false end
+  self.last_csrf = nil
+  local csrf = self:extract_csrf(html)
+  local action = html:match('action="(/toggle%-book%-privacy%.js%?[^"]+)"')
+  local target = action and action:match('[&;]private=(%a+)')
+  if not csrf or (target ~= "true" and target ~= "false") then return false end
+  if (target == "false") == private then return true end
+  local url = base_url .. "/toggle-book-privacy.js?book_id=" .. book_id .. "&private=" .. tostring(private)
+  local result = self:request(url, "POST", { authenticity_token = csrf }, {
+    ["X-CSRF-Token"] = csrf,
+    ["X-Requested-With"] = "XMLHttpRequest",
+    ["Accept"] = "text/javascript",
+    ["Referer"] = book_url,
+  })
+  return result == 200
+end
+
 function StoryGraphApi:setOwned(book_id, owned)
   local book_url = base_url .. "/books/" .. book_id
   
