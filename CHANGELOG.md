@@ -3,6 +3,8 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+
+## 1.9.0
 - (feat) Record Fable reading streaks when reading a linked book, including when another device is further ahead. If the device's time zone cannot be detected, use UTC. Same-day failures can be retried while the book is open; earlier days cannot be backdated.
 - (feat) Check Fable's current reading position before sending progress, including updates from other devices. If the position can't be checked, keep automatic updates for a later retry.
 - (feat) Add a Private toggle under StoryGraph’s Update status menu.
