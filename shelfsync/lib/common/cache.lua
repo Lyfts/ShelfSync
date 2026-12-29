@@ -102,7 +102,12 @@ function Cache:updateBookStatus(filename, status, ...)
   if not book_id or not self.settings:providerEnabled() then return false end
   local queued = self.settings.pending_updates:get(filename, settings)
   local pending = status == STATUS.FINISHED and queued
-  local result = self.provider:updateUserBookFor(settings, status, ...)
+  local result
+  if pending and pending.finished_at then
+    result = self.provider:updateFinishedBookFor(settings, pending.finished_at, ...)
+  else
+    result = self.provider:updateUserBookFor(settings, status, ...)
+  end
   local linked = tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id)
   -- A change that failed (e.g. Goodreads' bot check) leaves the status
   -- that was known: forgetting it would stop progress being sent, and leave

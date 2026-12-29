@@ -23,6 +23,7 @@ local Notification = require("ui/widget/notification")
 
 local Book = require("shelfsync/lib/common/book")
 local SETTING = require("shelfsync/lib/common/constants/settings")
+local STATUS = require("shelfsync/lib/common/constants/status").STATUS
 
 local BaseProvider = {}
 BaseProvider.__index = BaseProvider
@@ -229,6 +230,12 @@ end
 
 function BaseProvider:updateUserBookFor(book, status_id, ...)
   return self.api:updateUserBook(book.book_id, status_id, ...)
+end
+
+-- Providers that date a finish in the status write can override this. Others
+-- retain their usual status write and subsequent onMarkedFinished date hook.
+function BaseProvider:updateFinishedBookFor(book, _finished_at, ...)
+  return self:updateUserBookFor(book, STATUS.FINISHED, ...)
 end
 
 -- Whether pushProgress can send `update_type` progress for filename's book

@@ -70,6 +70,10 @@ function Pagebound:updateUserBookFor(book, status_id)
   return self.api:updateUserBook(book.book_id, status_id, nil, book.book_uuid)
 end
 
+function Pagebound:updateFinishedBookFor(book, finished_at)
+  return self.api:updateUserBook(book.book_id, PAGEBOUND.STATUS.FINISHED, nil, book.book_uuid, finished_at)
+end
+
 -- Remote progress in `update_type`'s unit, as Hardcover's. `filename`, whose
 -- page count is used if Pagebound has none, defaults to the open document.
 function Pagebound:getRemoteProgress(status, update_type, filename)
@@ -116,8 +120,8 @@ function Pagebound:getRemotePercent(status)
 end
 
 -- `status` defaults to the open book's cached one; queued updates for other
--- books pass their own.
-function Pagebound:pushProgress(current_read, value, update_type, filename, status)
+-- books pass their own, plus the time of a queued finish or progress update.
+function Pagebound:pushProgress(current_read, value, update_type, filename, status, finished_at)
   local book_id = self.settings:readBookSetting(filename, "book_id")
   if not book_id then
     return nil, "No linked book found on Pagebound"
@@ -162,7 +166,7 @@ function Pagebound:pushProgress(current_read, value, update_type, filename, stat
 
   if result.status_id == PAGEBOUND.STATUS.READING and finished then
     local completed = self.api:updateUserBook(book_id, PAGEBOUND.STATUS.FINISHED, result.total_page_count,
-      self.settings:readBookSetting(filename, "book_uuid"))
+      self.settings:readBookSetting(filename, "book_uuid"), finished_at)
     if completed then
       result = completed
     end

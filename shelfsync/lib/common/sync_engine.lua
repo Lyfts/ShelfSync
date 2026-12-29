@@ -1389,7 +1389,10 @@ function SyncEngine:_sendPendingUpdate(filename)
         .. " was started again or is further along")
       pending_updates:clearProgress(filename, update)
     else
-      local result = self.provider:pushProgress(current_read, progress.value, progress.update_type, filename, status)
+      -- Pagebound can mark a book finished while sending its final progress.
+      -- Use the recorded finish time, or when that progress was queued.
+      local result = self.provider:pushProgress(current_read, progress.value, progress.update_type, filename, status,
+        update.finished_at or progress.queued_at)
       if result then
         status = result
         pending_updates:clearProgress(filename, update)
@@ -1411,7 +1414,7 @@ function SyncEngine:_sendPendingUpdate(filename)
   if update and tostring(update.book_id) == tostring(book_id) and update.finished_at then
     local already_finished = status.status_id == STATUS.FINISHED
     local result = already_finished and status
-      or self.provider:updateUserBookFor(book, STATUS.FINISHED)
+      or self.provider:updateFinishedBookFor(book, update.finished_at)
     if result then
       pending_updates:clearProgress(filename, update)
       self.cache:forgetSentProgress(filename, book_id)

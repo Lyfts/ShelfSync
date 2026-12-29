@@ -3779,6 +3779,77 @@ describe("SyncEngine pending updates", function()
   describe("with Pagebound", function()
     local SETTINGS_PATH = "/settings/pagebound.lua"
 
+    for _, case in ipairs({
+      { name = "finished status only", finish = true },
+      { name = "finished status with 100%", finish = true, progress = 100 },
+      { name = "100% progress only", finish = false, progress = 100 },
+      { name = "final page progress", finish = true, progress = 300, update_type = "pages" },
+      { name = "explicit status while a finish is queued", finish = true, manual = true },
+      { name = "already finished remotely", finish = true, remote_finished = true },
+    }) do
+      it("keeps the queued Pagebound finish date: " .. case.name, function()
+        ReaderUI.instance = nil
+        local ui = newUi(nil)
+        local settings = PageboundSettings:new(SETTINGS_PATH, ui, nil)
+        local real_time, real_date = os.time, os.date
+        local function stamp(y, m, d, h, min)
+          return real_time { year = y, month = m, day = d, hour = h, min = min, sec = 0 }
+        end
+        local now = stamp(2026, 12, 31, 23, 55)
+        os.time = function(t) return t and real_time(t) or now end
+        os.date = function(format, t) return real_date(format, t or now) end
+        finally(function() os.time, os.date = real_time, real_date end)
+
+        local book = { book_id = "42", book_uuid = "uuid-42", pages = 300 }
+        settings:updateBookSetting(FILE, book)
+        DocSettings:open(FILE):saveSetting("summary", { status = "complete" })
+        if case.progress then
+          settings.pending_updates:addProgress(FILE, book, case.progress, case.update_type or "percentage")
+        end
+        if case.finish then settings.pending_updates:addFinished(FILE, book) end
+        now = stamp(2027, 1, 1, 0, 5)
+
+        local json = require("json")
+        json.util = json.util or { null = {} }
+        json.util.InitArray = json.util.InitArray or function(values) return values end
+        local status = case.remote_finished and PAGEBOUND_CONST.STATUS.FINISHED or PAGEBOUND_CONST.STATUS.READING
+        local writes, progress_writes = {}, 0
+        local api = setmetatable({
+          hasCredential = function() return true end,
+          findUserBook = function()
+            return { id = "u42", user_book_id = 42, book_id = "42", book_uuid = "uuid-42",
+              status_id = status, total_page_count = 300, progress = 10,
+              started_reading_at = "12/1/2026", user_book_reads = { { id = 9, user_book_id = 42 } } }
+          end,
+          request = function(_, path, method, payload)
+            if path == "/api/v1/reading_updates" then
+              assert.are.equal("POST", method)
+              assert.are.equal(100, payload.reading_update.total_progress)
+              progress_writes = progress_writes + 1
+              return 201, {}
+            end
+            assert.are.equal("PUT", method)
+            table.insert(writes, { payload.finished_reading_at, payload.challenge_year })
+            assert.are.equal("12/1/2026", payload.started_reading_at)
+            status = PAGEBOUND_CONST.STATUS_BY_SYSTEM_STATUS[payload.status]
+            return 200, {}
+          end,
+        }, { __index = PageboundApi })
+        goOnline()
+        local engine = newEngine { label = "Pagebound", constants = PAGEBOUND_CONST, Provider = PageboundProvider,
+          settings = settings, api = api, ui = ui }
+        if case.manual then
+          assert.is_true(engine.cache:updateBookStatus(FILE, STATUS.FINISHED))
+        else
+          engine:flushPendingUpdates()
+        end
+        UIManager:_runUntilIdle()
+        assert.are.same(case.remote_finished and {} or { { "12/31/2026", 2026 } }, writes)
+        assert.are.equal(case.progress and 1 or 0, progress_writes)
+        assert.is_nil(pending(settings))
+      end)
+    end
+
     it("keeps the book UUID for a manual status delayed until after the book closes", function()
       local ui = newUi(document)
       ReaderUI.instance = ui

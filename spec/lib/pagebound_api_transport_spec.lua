@@ -100,7 +100,9 @@ describe("PageboundApi status updates and reading goals", function()
     local status = require("shelfsync/lib/pagebound/constants").STATUS
     PageboundApi:updateUserBook(123, status.FINISHED, nil, "book")
     assert.are.equal("PUT", method)
-    assert.are.equal(tonumber(payload.finished_reading_at:match("(%d%d%d%d)$")), payload.challenge_year)
+    local today = os.date("*t")
+    assert.are.equal(("%d/%d/%d"):format(today.month, today.day, today.year), payload.finished_reading_at)
+    assert.are.equal(today.year, payload.challenge_year)
   end)
 
   it("sets the goal year when creating a finished book", function()
@@ -109,6 +111,17 @@ describe("PageboundApi status updates and reading goals", function()
     PageboundApi:updateUserBook(123, status.FINISHED, nil, "book")
     assert.are.equal("POST", method)
     assert.are.equal(tonumber(payload.finished_reading_at:match("(%d%d%d%d)$")), payload.challenge_year)
+  end)
+
+  it("uses the queued finish date and year in a new reading without a known start date", function()
+    existing = {}
+    local status = require("shelfsync/lib/pagebound/constants").STATUS
+    local finished_at = os.time { year = 2026, month = 12, day = 31, hour = 23, min = 55, sec = 0 }
+    PageboundApi:updateUserBook(123, status.FINISHED, nil, "book", finished_at)
+    assert.are.equal("POST", method)
+    assert.are.equal("12/31/2026", payload.started_reading_at)
+    assert.are.equal("12/31/2026", payload.finished_reading_at)
+    assert.are.equal(2026, payload.challenge_year)
   end)
 
   it("preserves the goal year for other status updates", function()

@@ -3,6 +3,7 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+- (fix) Pagebound: keep the original finish date and reading-goal year when a book finished offline is synced later.
 
 ## 1.9.0
 - (feat) Record Fable reading streaks when reading a linked book, including when another device is further ahead. If the device's time zone cannot be detected, use UTC. Same-day failures can be retried while the book is open; earlier days cannot be backdated.
