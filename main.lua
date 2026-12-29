@@ -64,6 +64,7 @@ local AutoWifi = require("shelfsync/lib/common/auto_wifi")
 local Cache = require("shelfsync/lib/common/cache")
 local PageMapper = require("shelfsync/lib/common/page_mapper")
 local SyncEngine = require("shelfsync/lib/common/sync_engine")
+local KoboSleepSync = require("shelfsync/lib/common/kobo_sleep_sync")
 local User = require("shelfsync/lib/common/user")
 
 local DialogManager = require("shelfsync/lib/common/ui/dialog_manager")
@@ -296,6 +297,7 @@ function ShelfSyncApp:init()
 
   self:onDispatcherRegisterActions()
   self.ui.menu:registerToMainMenu(self)
+  KoboSleepSync.register(self)
 end
 
 function ShelfSyncApp:startReadCache()
@@ -514,7 +516,7 @@ end
 
 function ShelfSyncApp:onSuspend()
   for _, engine in pairs(self.engines) do
-    engine:onSuspend()
+    engine:onSuspend(self._sleep_progress_attempted)
   end
 end
 

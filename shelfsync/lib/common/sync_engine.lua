@@ -1000,16 +1000,18 @@ end
 -- latest position to be sent on close or reconnect, then tries to send it now
 -- while the device is still awake. Without a known "Currently Reading" status
 -- there's nothing to send yet, but queuing still captures the position.
-function SyncEngine:_recordSessionEndProgress()
+function SyncEngine:_recordSessionEndProgress(done)
   local value, update_type, book, filename = self:_sessionEndProgress()
-  if not value then return end
+  if not value then if done then done() end; return end
   self:_queueProgress(filename, book, value, update_type)
   if self.state.book_status.status_id == self.constants.STATUS.READING then
-    self:updatePageNow(nil, value, update_type)
+    self:updatePageNow(done, value, update_type)
+  elseif done then
+    done()
   end
 end
 
-function SyncEngine:onSuspend()
+function SyncEngine:onSuspend(progress_attempted)
   self.settings:debugLog(self.label .. ": onSuspend - cancelling pending updates, read_cache_started was " .. tostring(self.state.read_cache_started))
   self:cancelPendingUpdates()
 
@@ -1018,7 +1020,10 @@ function SyncEngine:onSuspend()
 
   if self.settings:syncOnSessionEnd() then
     if self.ui.document then self:_sendReadingDay(self.ui.document.file, true) end
-    local ok, err = pcall(self._recordSessionEndProgress, self)
+    local ok, err = true, nil
+    if not progress_attempted then
+      ok, err = pcall(self._recordSessionEndProgress, self)
+    end
     if not ok then
       logger.warn(self.label .. ": could not record progress on suspend: " .. tostring(err))
     end
