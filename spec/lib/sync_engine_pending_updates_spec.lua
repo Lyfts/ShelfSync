@@ -302,6 +302,35 @@ describe("SyncEngine pending updates", function()
       assert.same({ "live", "manual" }, flags)
     end)
 
+    it("sends an explicit edit when automatic tracking is disabled", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      engine.settings:setSync(false)
+      calls.updatePage = {}
+      local result
+      engine:updateProgressValue(function(ok) result = ok end, 100, "pages")
+      assert.is_truthy(result)
+      assert.same({ 100 }, pagesSent())
+      assert.is_false(engine.settings:syncEnabled())
+    end)
+
+    it("does not send an explicit edit if its link changes while queued", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      engine.settings:setSync(false)
+      calls.updatePage = {}
+      local queued, result, reason
+      engine.cache.serializeUpdate = function(_, fn) queued = fn end
+      engine:updateProgressValue(function(ok, err) result, reason = ok, err end, 100, "pages")
+      engine.settings:updateBookSetting(FILE, { book_id = 99 })
+      queued()
+      assert.is_nil(result)
+      assert.matches("cancelled", reason)
+      assert.same({}, pagesSent())
+    end)
+
     for _, known in ipairs({ true, false }) do
       it("requests Wi-Fi for an editor update with " .. (known and "known" or "unknown") .. " status", function()
         goOnline()

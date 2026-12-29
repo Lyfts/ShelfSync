@@ -2,6 +2,7 @@ local _ = require("gettext")
 local math = require("math")
 
 local InfoMessage = require("ui/widget/infomessage")
+local NetworkManager = require("ui/network/manager")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 
@@ -156,6 +157,40 @@ function Dashboard:_statusItems(selection, parent_menu)
 end
 
 function Dashboard:_showStatusPicker()
+  local document = self.app.ui.document
+  if not document then return end
+  Trapper:wrap(function()
+    if NetworkManager:isConnected() then
+      for _index, provider in ipairs(PROVIDERS) do
+        local engine = self.app.engines[provider.key]
+        if self.app.ui.document ~= document then return end
+        if engine:isActive() and engine.settings:bookLinked() then
+          local book = engine.settings:readBookSettings(document.file)
+          local previous = engine.state.book_status
+          local status, err
+          if book and book.book_id then
+            local ok
+            ok, status, err = pcall(engine.provider.findUserBookFor, engine.provider, book)
+            if not ok then err = status end
+          else
+            err = true
+          end
+          if self.app.ui.document ~= document then return end
+          local linked = engine.settings:readBookSettings(document.file)
+          if not err and linked and book and engine.state.book_status == previous
+              and tostring(linked.book_id) == tostring(book.book_id)
+              and tostring(linked.edition_id) == tostring(book.edition_id) then
+            engine.state.book_status = status or {}
+            engine.state.locally_finished_book_id = nil
+          end
+        end
+      end
+    end
+    if self.app.ui.document == document then self:_openStatusPicker() end
+  end)
+end
+
+function Dashboard:_openStatusPicker()
   local linked = {}
   for _index, provider in ipairs(PROVIDERS) do
     local engine = self.app.engines[provider.key]

@@ -1,7 +1,7 @@
 -- The Reading status menu must separate "all services", an explicit subset
 -- action and individual services, instead of mixing statuses and a vague
 -- "Choose services" button in one dialog.
-require("spec.support.koreader_mocks")
+local mocks = require("spec.support.koreader_mocks")
 
 local menus, set_calls = {}, {}
 local Menu = { updateItems = function() end }
@@ -28,12 +28,15 @@ describe("Dashboard Reading status picker", function()
 
   before_each(function()
     menus, set_calls = {}, {}
+    mocks.NetworkMgr._connected = false
     local engines = {}
     for _, key in ipairs({ "one", "two" }) do
       local engine = {
         label = key,
         state = { book_status = { status_id = STATUS.STATUS.READING } },
-        settings = { bookLinked = function() return true end },
+        settings = { bookLinked = function() return true end,
+          readBookSettings = function() return { book_id = key } end },
+        provider = { findUserBookFor = function() return { status_id = STATUS.STATUS.READING } end },
       }
       function engine:isActive() return true end
       engines[key] = engine
@@ -64,6 +67,41 @@ describe("Dashboard Reading status picker", function()
     assert.is_false(findItem(items, "── Individual services ──").enabled)
     assert.is_table(findItem(items, "One — Currently Reading"))
     assert.is_table(findItem(items, "Two — Currently Reading"))
+  end)
+
+  it("refreshes each status when online and keeps cached status on failure", function()
+    mocks.NetworkMgr._connected = true
+    dashboard.app.engines.one.provider.findUserBookFor = function()
+      return { status_id = STATUS.STATUS.FINISHED }
+    end
+    dashboard.app.engines.two.provider.findUserBookFor = function() return nil, "offline" end
+    dashboard:_showStatusPicker()
+    assert.is_table(findItem(menus[1].item_table, "One — Read"))
+    assert.is_table(findItem(menus[1].item_table, "Two — Currently Reading"))
+  end)
+
+  it("ignores a refresh if the link changes while it waits", function()
+    mocks.NetworkMgr._connected = true
+    local engine = dashboard.app.engines.one
+    local id = "one"
+    engine.settings.readBookSettings = function() return { book_id = id } end
+    engine.provider.findUserBookFor = function()
+      id = "replacement"
+      return { status_id = STATUS.STATUS.FINISHED }
+    end
+    dashboard:_showStatusPicker()
+    assert.is_table(findItem(menus[1].item_table, "One — Currently Reading"))
+  end)
+
+  it("keeps a newer status set while the refresh waits", function()
+    mocks.NetworkMgr._connected = true
+    local engine = dashboard.app.engines.one
+    engine.provider.findUserBookFor = function()
+      engine.state.book_status = { status_id = STATUS.STATUS.PAUSED }
+      return { status_id = STATUS.STATUS.FINISHED }
+    end
+    dashboard:_showStatusPicker()
+    assert.is_table(findItem(menus[1].item_table, "One — Paused"))
   end)
 
   it("sets one service's status from its own submenu", function()

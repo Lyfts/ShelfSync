@@ -113,6 +113,8 @@ To open the dashboard without the KOReader top bar, assign **ShelfSync: Open das
 ### Updating Progress & Notes
 Choose **Sync now** to send the open book's current position to eligible linked services. **Edit progress** lets you select a local page and preview each service's mapped progress before sending it. Service-specific note actions are under **Book options > Service-specific book actions**.
 
+StoryGraph and Pagebound note dialogs let you adjust the position recorded with a note. You can edit progress manually even when automatic tracking is disabled.
+
 - Page and percentage controls use the provider's remote book mapping. Hardcover stores page numbers; other services may use percentages or edition pages.
 - Pagebound notes are posted to the book's forum, where other users may see them; their post title includes progress and page position.
 - Notes sent via the highlight menu include the current **Chapter, Page, and Percentage**. Enable **Include location info in regular notes** to add this to regular notes too.

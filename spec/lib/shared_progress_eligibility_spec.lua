@@ -65,6 +65,15 @@ describe("Edit progress eligibility", function()
     assert.equals(spin, shown[2])
   end)
 
+  it("opens the editor when automatic tracking is disabled", function()
+    engine.state.book_status.status_id = "reading"
+    engine.syncFileUpdates = function() return false end
+    progress:show()
+    assert.is_table(dialog)
+    dialog.buttons[2][1].callback()
+    assert.is_table(spin)
+  end)
+
   it("still skips a provider whose known status is not reading", function()
     engine.state.book_status = { status_id = "finished" }
 

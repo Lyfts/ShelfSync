@@ -1,5 +1,4 @@
--- The forum note must be saved at the current reading position: hiding the
--- manual progress editor in the note dialog must not drop the progress write.
+-- A forum note retains its selected position when progress is written.
 require("spec.support.koreader_mocks")
 
 local PageboundApi = require("shelfsync/lib/pagebound/api")
@@ -28,7 +27,7 @@ describe("Pagebound forum note progress", function()
 
   it("pushes the current position before posting the note", function()
     local result = api:createJournalEntry({
-      book_id = "book-1", text = "Loved it", note_only = true,
+      book_id = "book-1", text = "Loved it",
       progress = 42, progress_type = "percentage", progress_percent = 42,
       remote_page = 84, local_page = 42, local_total_pages = 200,
     })
@@ -43,7 +42,7 @@ describe("Pagebound forum note progress", function()
 
   it("still saves progress when the note text is blank", function()
     local result = api:createJournalEntry({
-      book_id = "book-1", text = "  ", note_only = true,
+      book_id = "book-1", text = "  ",
       progress = 42, progress_type = "percentage", progress_percent = 42,
       remote_page = 84,
     })

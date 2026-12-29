@@ -17,7 +17,7 @@ local function providerLabels(entries)
   return table.concat(labels, ", ")
 end
 
-local function progressProviders(self, filename)
+local function progressProviders(self)
   local eligible, skipped = {}, {}
   for _provider_index, provider in ipairs(self.providers) do
     local engine = self.engines[provider.key]
@@ -35,9 +35,6 @@ local function progressProviders(self, filename)
       elseif engine.provider.requires_remote_page_count
           and (not tonumber(engine.settings:pages()) or tonumber(engine.settings:pages()) <= 0) then
         entry.skip_reason = _("linked edition page count is unavailable")
-        table.insert(skipped, entry)
-      elseif not engine:syncFileUpdates(filename) then
-        entry.skip_reason = _("sync is disabled for this book")
         table.insert(skipped, entry)
       else
         table.insert(eligible, entry)
@@ -275,7 +272,7 @@ end
 function Progress:show(mode)
   if not self.ui.document then return end
   local by_percentage = mode == "percentage"
-  local eligible, skipped = progressProviders(self, self.ui.document.file)
+  local eligible, skipped = progressProviders(self)
   if #eligible == 0 then
     UIManager:show(InfoMessage:new {
       text = #skipped > 0 and T(_("No services can be updated. %1"), progressSkippedLabels(skipped))

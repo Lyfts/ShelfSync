@@ -45,10 +45,10 @@ describe("Provider dashboard actions", function()
     assert.equals(42, captured[3])
     assert.equals(25, captured[6])
     assert.equals("note", captured[7])
-    assert.is_true(captured[8])
+    assert.is_nil(captured[8])
   end)
 
-  it("offers StoryGraph notes for books being read", function()
+  it("offers editable StoryGraph notes for reading and paused books", function()
     local actions = require("shelfsync/lib/storygraph/book_actions")
     local status = require("shelfsync/lib/storygraph/constants").STATUS
     local captured
@@ -56,16 +56,16 @@ describe("Provider dashboard actions", function()
       ui = { document = {}, getCurrentPage = function() return 42 end },
       settings = { pages = function() return 200 end }, isActive = function() return true end,
       dialog_manager = { journalEntryForm = function(_, ...) captured = { ... } end } }
-    local items = actions.items(engine)
-    for _, item in ipairs(items) do
-      if item.text == "Add a note" then
-        item.callback()
-        assert.equals(42, captured[3])
-        assert.equals("note", captured[7])
-        return
+    for _, reading_status in ipairs({ status.READING, status.PAUSED }) do
+      engine.state.book_status.status_id = reading_status
+      captured = nil
+      for _, item in ipairs(actions.items(engine)) do
+        if item.text == "Add a note" then item.callback() end
       end
+      assert.equals(42, captured[3])
+      assert.equals("note", captured[7])
+      assert.is_nil(captured[8])
     end
-    error("StoryGraph note action missing")
   end)
 
   it("drops the book-action modules that only held progress editors", function()

@@ -71,13 +71,13 @@ function BookActions.items(self)
 
   local status = self.state.book_status.status_id
 
-  if status == STORYGRAPH.STATUS.READING then
+  if status == STORYGRAPH.STATUS.READING or status == STORYGRAPH.STATUS.PAUSED then
     table.insert(items, {
       text = _("Add a note"),
       enabled_func = function() return self:isActive() end,
       callback = function()
         self.dialog_manager:journalEntryForm("", self.ui.document, self.ui:getCurrentPage(),
-          self.settings:pages(), nil, self.state.book_status.last_reached_percent or 0, "note", true)
+          self.settings:pages(), nil, self.state.book_status.last_reached_percent or 0, "note")
       end,
       keep_menu_open = true,
     })

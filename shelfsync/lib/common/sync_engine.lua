@@ -495,7 +495,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
     return bail(_(self.label .. " is disabled"))
   end
 
-  if not self:syncFileUpdates(filename) then
+  if not manual and not self:syncFileUpdates(filename) then
     self.settings:debugLog(self.label .. ": _handlePageUpdate - sync disabled for file, skipping")
     return bail(_("Sync is disabled for this book"))
   end
@@ -530,13 +530,13 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
   end
 
   local generation = self.page_update_generation
-  local book = self:_syncedBook(filename)
-  if not book then
+  local book = manual and self.settings:readBookSettings(filename) or self:_syncedBook(filename)
+  if not book or not book.book_id then
     return bail(_("Book is no longer linked on " .. self.label))
   end
   local book_id, edition_id = book.book_id, book.edition_id
   local function sameBook()
-    local linked = self:_syncedBook(filename)
+    local linked = manual and self.settings:readBookSettings(filename) or self:_syncedBook(filename)
     if linked and tostring(linked.book_id) == tostring(book_id)
         and tostring(linked.edition_id) == tostring(edition_id) then
       return linked
@@ -609,7 +609,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
         return callback(nil, "progress_advanced", remote)
       end
     end
-    local pending = self.settings.pending_updates:get(filename, self:_syncedBook(filename))
+    local pending = self.settings.pending_updates:get(filename, sameBook())
     local result, reason, skipped = self.provider:pushProgress(current_read, value, update_type, filename, nil, nil, manual)
     if result then
       -- Sent, even if it's been cancelled since (e.g. by a suspend), so

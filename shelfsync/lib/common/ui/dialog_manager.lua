@@ -130,7 +130,7 @@ function DialogManager:updateRandomBooks(books)
   self.search_dialog:setItems(self.search_dialog.title, books)
 end
 
-function DialogManager:journalEntryForm(text, document, page, remote_pages, initial_percent, remote_percent, event_type, note_only)
+function DialogManager:journalEntryForm(text, document, page, remote_pages, initial_percent, remote_percent, event_type)
   local settings = self.settings:readBookSettings(document.file) or {}
   local total_pages = document:getPageCount()
 
@@ -178,7 +178,6 @@ function DialogManager:journalEntryForm(text, document, page, remote_pages, init
     remote_percent = remote_percent,
     progress_type = sync_by_pages and "pages" or "percentage",
     event_type = event_type or "note",
-    note_only = note_only,
     page_mapper = self.page_mapper,
     save_dialog_callback = function(book_data)
       local saving_msg = InfoMessage:new{

@@ -12,15 +12,13 @@ function BookActions.items(self)
           and self.state.book_status.status_id == PAGEBOUND.STATUS.READING
       end,
       callback = function()
-        -- note_only hides the progress editor; the note still saves the
-        -- current position so the forum post lands at the right point.
         local remote_percent = self.provider:getRemotePercent(self.state.book_status) or 0
         self.dialog_manager:journalEntryForm(
           "",
           self.ui.document,
           self.ui:getCurrentPage(),
           self.settings:pages(),
-          nil, remote_percent, "note", true
+          nil, remote_percent, "note"
         )
       end,
       keep_menu_open = true,
