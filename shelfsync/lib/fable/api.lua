@@ -13,6 +13,7 @@ local VERSION = require("shelfsync_version")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
 local FABLE = require("shelfsync/lib/fable/constants")
+local getTimezone = require("shelfsync/lib/fable/timezone")
 
 local base_url = "https://api.fable.co"
 local identitytoolkit_url = "https://www.googleapis.com/identitytoolkit/v3/relyingparty"
@@ -434,9 +435,10 @@ end
 -- server-provided URL directly (request attaches the user's credentials).
 function FableApi:findReadingProgress(book_id)
   local offset, seen = 0, {}
+  local timezone = urlencode(getTimezone() or "UTC")
   while not seen[offset] do
     seen[offset] = true
-    local code, data = self:request("/api/v2/reading?limit=10&offset=" .. offset, "GET")
+    local code, data = self:request("/api/v2/reading?timezone=" .. timezone .. "&limit=10&offset=" .. offset, "GET")
     if code ~= 200 or type(data) ~= "table" or type(data.books) ~= "table" then
       return nil, "Failed to fetch Fable reading progress"
     end

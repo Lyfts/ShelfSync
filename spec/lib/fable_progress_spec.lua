@@ -13,8 +13,12 @@ describe("Fable reading progress", function()
       end
       return 200, { books = { { id = "target", reading_progress = { current_percentage = 72 } } } }
     end }, { __index = Api })
-    assert.equals(72, api:findReadingProgress("target").current_percentage)
-    assert.same({ "/api/v2/reading?limit=10&offset=0", "/api/v2/reading?limit=10&offset=10" }, paths)
+    local getenv = os.getenv
+    os.getenv = function(key) if key == "TZ" then return "Europe/Copenhagen" end return getenv(key) end
+    local progress = api:findReadingProgress("target")
+    os.getenv = getenv
+    assert.equals(72, progress.current_percentage)
+    assert.same({ "/api/v2/reading?timezone=Europe%2FCopenhagen&limit=10&offset=0", "/api/v2/reading?timezone=Europe%2FCopenhagen&limit=10&offset=10" }, paths)
   end)
 
   it("reports failed and malformed pagination rather than assuming zero", function()

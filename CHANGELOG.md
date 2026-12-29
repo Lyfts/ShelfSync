@@ -3,6 +3,7 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+- (fix) Include the device's time zone when checking Fable reading progress, fixing rejected requests.
 - (fix) On Kobo, send session-end reading progress before the device sleeps and turns Wi-Fi off. Sleep continues after the sync finishes or after 30 seconds.
 - (fix) Pagebound: keep the original finish date and reading-goal year when a book finished offline is synced later.
 
