@@ -1091,13 +1091,23 @@ function SyncEngine:getProgressTarget(local_page, document_pages)
   return math.floor((percent or 0) * 100 + 0.5), "percentage", remote_pages
 end
 
-function SyncEngine:updateProgressValue(callback, value, update_type, confirmed_remote)
+function SyncEngine:updateProgressValue(callback, value, update_type, confirmed_remote, expected_book)
   local document = self.ui.document
   if not document then
     if callback then callback(nil, _("No book active")) end
     return
   end
+  local function sameBook()
+    local book = self.settings:readBookSettings(document.file)
+    return self.ui.document == document and book and (not expected_book
+      or tostring(book.book_id) == tostring(expected_book.book_id)
+        and tostring(book.edition_id) == tostring(expected_book.edition_id))
+  end
   local function send()
+    if expected_book and not sameBook() then
+      if callback then callback(nil, _("Book changed before the update was sent")) end
+      return
+    end
     local remote = confirmed_remote or self.provider:getRemoteProgress(self.state.book_status, update_type, document.file)
     self:_handlePageUpdate(document.file, value, true, callback, update_type, nil, true, remote)
   end
@@ -1118,7 +1128,7 @@ function SyncEngine:updateProgressValue(callback, value, update_type, confirmed_
         if callback then callback(nil, wifi_error) end
         return
       end
-      if self.ui.document ~= document then
+      if self.ui.document ~= document or expected_book and not sameBook() then
         if callback then callback(nil, _("Book changed before the update was sent")) end
         return
       end

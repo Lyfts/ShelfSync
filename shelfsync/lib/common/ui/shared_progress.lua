@@ -59,9 +59,10 @@ local function progressSkippedLabels(entries)
   return table.concat(labels, ", ")
 end
 
-local function updateProgressAcrossProviders(self, document, chosen_value, targets, skipped, by_percentage)
+local function updateProgressAcrossProviders(self, document, chosen_value, targets, skipped, mode)
   local confirmation_lines = {
-    by_percentage and T(_("Set progress to %1%?"), chosen_value)
+    mode == "percentage" and T(_("Set progress to %1%?"), chosen_value)
+      or mode == "edition" and T(_("Set progress to edition page %1?"), chosen_value)
       or T(_("Set progress to local page %1 / %2?"), chosen_value, document:getPageCount()),
   }
   local moves_backwards, unknown = {}, {}
@@ -140,7 +141,10 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
         local target = targets[target_index]
         target_index = target_index + 1
         local function send(confirmed_remote)
-          if self.ui.document ~= document then
+          local book = target.engine.settings:readBookSettings(document.file)
+          if self.ui.document ~= document or not book
+              or tostring(book.book_id) ~= tostring(target.book_id)
+              or tostring(book.edition_id) ~= tostring(target.edition_id) then
             table.insert(stopped, target)
             return updateNextProvider()
           end
@@ -169,7 +173,7 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
                 table.insert(failed, target)
               end
               updateNextProvider()
-            end, target.value, target.update_type, confirmed_remote)
+            end, target.value, target.update_type, confirmed_remote, target)
           end, debug.traceback)
           if not call_ok then
             target.engine.settings:debugWarn(target.engine.label .. ": manual progress update raised an error")
@@ -190,10 +194,11 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
   end
 end
 
-local function pickProgress(self, entries, unchanged, by_percentage)
+local function pickProgress(self, entries, unchanged, mode)
   local document = self.ui.document
   local total_pages = tonumber(document:getPageCount())
-  if not by_percentage and (not total_pages or total_pages <= 0) then
+  local by_percentage, by_edition = mode == "percentage", mode == "edition"
+  if not by_percentage and not by_edition and (not total_pages or total_pages <= 0) then
     UIManager:show(InfoMessage:new { text = _("Local page count is unavailable") })
     return
   end
@@ -201,20 +206,29 @@ local function pickProgress(self, entries, unchanged, by_percentage)
   local current_page = self.ui:getCurrentPage()
   local initial = by_percentage and total_pages and total_pages > 0
     and math.floor(current_page * 100 / total_pages + 0.5) or current_page
+  local edition_pages = by_edition and tonumber(entries[1].engine.settings:pages())
+  if by_edition then
+    initial = entries[1].engine.provider:getRemoteProgress(entries[1].engine.state.book_status, "pages") or 0
+  end
   local spinner = SpinWidget:new {
     value = initial,
     value_min = 0,
-    value_max = by_percentage and 100 or total_pages,
+    value_max = by_percentage and 100 or edition_pages or total_pages,
     value_step = 1,
     value_hold_step = by_percentage and 10 or 20,
     ok_text = _("Preview updates"),
-    title_text = by_percentage and _("Set progress percentage") or _("Set current local page"),
+    title_text = by_percentage and _("Set progress percentage")
+      or by_edition and _("Set edition page") or _("Set current local page"),
     callback = function(spin)
+      if self.ui.document ~= document then return end
       local chosen = tonumber(spin.value)
       local targets, skipped = {}, unchanged or {}
       for _entry_index, entry in ipairs(entries) do
         local value, update_type, preview_label, reason
-        if by_percentage then
+        if by_edition then
+          value, update_type = chosen, "pages"
+          preview_label = progressTargetLabel(value, update_type, edition_pages)
+        elseif by_percentage then
           if entry.engine.provider.canPushProgress
               and not entry.engine.provider:canPushProgress("percentage", document.file) then
             reason = _("needs a known edition page count")
@@ -235,12 +249,15 @@ local function pickProgress(self, entries, unchanged, by_percentage)
           entry.skip_reason = reason
           table.insert(skipped, entry)
         else
+          local book = entry.engine.settings:readBookSettings(document.file) or {}
           table.insert(targets, {
             provider = entry.provider,
             engine = entry.engine,
             value = value,
             update_type = update_type,
             preview_label = preview_label,
+            book_id = book.book_id,
+            edition_id = book.edition_id,
           })
         end
       end
@@ -254,7 +271,7 @@ local function pickProgress(self, entries, unchanged, by_percentage)
         })
         return
       end
-      updateProgressAcrossProviders(self, document, chosen, targets, skipped, by_percentage)
+      updateProgressAcrossProviders(self, document, chosen, targets, skipped, mode)
     end,
   }
   UIManager:show(spinner)
@@ -308,7 +325,7 @@ function Progress:show(mode)
         text = _("Set all linked services at once"),
         callback = function()
           dialog:onClose()
-          pickProgress(self, eligible, skipped, by_percentage)
+          pickProgress(self, eligible, skipped, by_percentage and "percentage" or "pages")
         end,
       },
     },
@@ -331,7 +348,7 @@ function Progress:show(mode)
         enabled = entry ~= nil and entry.skip_reason == nil,
         callback = function()
           dialog:onClose()
-          pickProgress(self, { entry }, nil, by_percentage)
+          pickProgress(self, { entry }, nil, by_percentage and "percentage" or "pages")
         end,
       })
       if #row == 2 then
@@ -341,6 +358,19 @@ function Progress:show(mode)
     end
   end
   if #row > 0 then table.insert(buttons, row) end
+
+  for _index, entry in ipairs(eligible) do
+    local pages = tonumber(entry.engine.settings:pages())
+    if pages and pages > 0 then
+      table.insert(buttons, { {
+        text = T(_("%1: Set edition page"), _(entry.provider.label)),
+        callback = function()
+          dialog:onClose()
+          pickProgress(self, { entry }, nil, "edition")
+        end,
+      } })
+    end
+  end
 
   dialog = ButtonDialog:new {
     title = _("Edit progress") .. (by_percentage and _(" — Percentage") or _(" — Pages")),

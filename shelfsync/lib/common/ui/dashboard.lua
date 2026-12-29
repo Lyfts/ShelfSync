@@ -10,6 +10,7 @@ local PROVIDERS = require("shelfsync/lib/common/constants/providers")
 local STATUS = require("shelfsync/lib/common/constants/status")
 local DashboardMenus = require("shelfsync/lib/common/ui/dashboard_menus")
 local SharedProgress = require("shelfsync/lib/common/ui/shared_progress")
+local StatusMenu = require("shelfsync/lib/common/status_menu")
 
 local Dashboard = {}
 Dashboard.__index = Dashboard
@@ -165,7 +166,9 @@ function Dashboard:_showStatusPicker()
         local engine = self.app.engines[provider.key]
         if self.app.ui.document ~= document then return end
         if engine:isActive() and engine.settings:bookLinked() then
-          local book = engine.settings:readBookSettings(document.file)
+          local current = engine.settings:readBookSettings(document.file)
+          local book = {}
+          for key, value in pairs(current or {}) do book[key] = value end
           local previous = engine.state.book_status
           local status, err
           if book and book.book_id then
@@ -182,12 +185,61 @@ function Dashboard:_showStatusPicker()
               and tostring(linked.edition_id) == tostring(book.edition_id) then
             engine.state.book_status = status or {}
             engine.state.locally_finished_book_id = nil
+            local pages = status and tonumber(status.page_count)
+            if pages and pages > 0 and not (tonumber(linked.pages) and tonumber(linked.pages) > 0) then
+              engine.settings:updateBookSetting(document.file, { pages = pages })
+            end
           end
         end
       end
     end
-    if self.app.ui.document == document then self:_openStatusPicker() end
+    if self.app.ui.document == document then
+      self:_openStatusPicker()
+      self:_promptMissingStatuses(document)
+    end
   end)
+end
+
+function Dashboard:_promptMissingStatuses(document)
+  local targets, labels = {}, {}
+  for _index, provider in ipairs(PROVIDERS) do
+    local engine = self.app.engines[provider.key]
+    if engine:isActive() and engine.settings:bookLinked() and StatusMenu.wantsReading(engine, document.file) then
+      table.insert(targets, { engine = engine, book_id = engine.settings:readBookSetting(document.file, "book_id") })
+      table.insert(labels, _(provider.label))
+    end
+  end
+  if #targets == 0 then return end
+
+  targets[1].engine.dialog_manager:maybeConfirm {
+    text = _("These services have no known reading status: ") .. table.concat(labels, ", ")
+      .. _(". Check them and mark as Currently Reading if they have no status?"),
+    ok_callback = function()
+      local failed = {}
+      local function updateNext(index)
+        local target = targets[index]
+        if not target then
+          if #failed > 0 then
+            UIManager:show(InfoMessage:new { text = _("Could not check reading status on: ") .. table.concat(failed, ", "),
+              icon = "notice-warning" })
+          end
+          return
+        end
+        local engine = target.engine
+        if self.app.ui.document ~= document or not engine:isActive()
+            or tostring(engine.settings:readBookSetting(document.file, "book_id")) ~= tostring(target.book_id)
+            or not StatusMenu.wantsReading(engine, document.file) then
+          return updateNext(index + 1)
+        end
+        engine.cache:queueReadingIfNoStatus(document.file, function(outcome)
+          if not outcome then table.insert(failed, engine.label) end
+          if self.menu_dialog and self.menu_dialog._shelfsync_open then self.menu_dialog:updateItems() end
+          UIManager:nextTick(function() updateNext(index + 1) end)
+        end)
+      end
+      updateNext(1)
+    end,
+  }
 end
 
 function Dashboard:_openStatusPicker()

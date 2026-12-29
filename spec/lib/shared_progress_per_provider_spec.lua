@@ -40,7 +40,9 @@ local function makeEngine(percent, status_id)
       getRemoteProgress = function() return 0 end,
     },
     state = { book_status = { status_id = status_id, percent = percent } },
-    settings = { bookLinked = function() return true end, debugWarn = function() end },
+    settings = { bookLinked = function() return true end, debugWarn = function() end,
+      readBookSettings = function() return { book_id = "book", edition_id = "edition" } end,
+      pages = function() return 400 end },
     dialog_manager = { maybeConfirm = function(_, options)
       confirm_text = options.text
       options.ok_callback()
@@ -193,5 +195,45 @@ describe("Edit progress per provider", function()
     question.ok_callback()
     assert.equals(2, attempts)
     assert.same({ value = 100, update_type = "pages" }, sent[2])
+  end)
+
+  it("sets an exact edition page for a single provider", function()
+    progress:show()
+    findButton("One: Set edition page").callback()
+    assert.equals("Set edition page", spin.title_text)
+    assert.equals(400, spin.value_max)
+    spin.value = 76
+    spin.callback(spin)
+    assert.same({ { value = 76, update_type = "pages" } }, sent)
+    assert.matches("edition page 76", confirm_text)
+  end)
+
+  it("does not update a replacement link after preview", function()
+    local book_id, confirm = "original"
+    engines.one.settings.readBookSettings = function() return { book_id = book_id, edition_id = 1 } end
+    engines.one.dialog_manager.maybeConfirm = function(_, options) confirm = options.ok_callback end
+    progress:show()
+    findButton("One:").callback()
+    spin.value = 50
+    spin.callback(spin)
+    book_id = "replacement"
+    confirm()
+    assert.same({}, updated)
+    assert.matches("Stopped before updating: One", messages[#messages])
+  end)
+
+  it("stops a later provider when its edition changes during the first update", function()
+    local edition = 1
+    engines.two.settings.readBookSettings = function() return { book_id = "book", edition_id = edition } end
+    engines.one.updateProgressValue = function(_, callback)
+      edition = 2
+      callback(true)
+    end
+    progress:show()
+    findButton("Set all linked services at once").callback()
+    spin.value = 50
+    spin.callback(spin)
+    assert.same({}, updated)
+    assert.matches("Stopped before updating: Two", messages[#messages])
   end)
 end)

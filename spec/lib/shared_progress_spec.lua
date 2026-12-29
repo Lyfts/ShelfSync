@@ -99,4 +99,19 @@ describe("Shared manual progress", function()
     assert.is_nil(refreshed)
     assert.is_nil(sent)
   end)
+
+  it("does not refresh or send if the link changes while waiting for Wi-Fi", function()
+    engine.state.book_status = {}
+    local book_id, resume, reason, refreshed = "original"
+    engine.settings.readBookSettings = function() return { book_id = book_id, edition_id = 1 } end
+    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) resume = fn end }
+    engine.cache = { cacheUserBook = function() refreshed = true end }
+    engine:updateProgressValue(function(_, err) reason = err end, 10, "percentage", nil,
+      { book_id = "original", edition_id = 1 })
+    book_id = "replacement"
+    resume(true)
+    assert.matches("Book changed", reason)
+    assert.is_nil(refreshed)
+    assert.is_nil(sent)
+  end)
 end)

@@ -36,7 +36,7 @@ describe("Edit progress eligibility", function()
     engine = {
       provider = { tracks_progress = true },
       isActive = function() return true end,
-      settings = { bookLinked = function() return true end },
+      settings = { bookLinked = function() return true end, pages = function() return nil end },
       state = { book_status = {} },
       syncFileUpdates = function() return true end,
     }
@@ -92,7 +92,7 @@ describe("Edit progress eligibility", function()
     progress.engines.fable = {
       provider = { tracks_progress = true },
       isActive = function() return true end,
-      settings = { bookLinked = function() return true end },
+      settings = { bookLinked = function() return true end, pages = function() return nil end },
       state = { book_status = { status_id = "finished" } },
       syncFileUpdates = function() return true end,
     }

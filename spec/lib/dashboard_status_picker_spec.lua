@@ -35,7 +35,10 @@ describe("Dashboard Reading status picker", function()
         label = key,
         state = { book_status = { status_id = STATUS.STATUS.READING } },
         settings = { bookLinked = function() return true end,
-          readBookSettings = function() return { book_id = key } end },
+          readBookSettings = function() return { book_id = key } end,
+          readBookSetting = function() return key end,
+          getDocSettings = function() return { readSetting = function() end } end,
+          updateBookSetting = function() end },
         provider = { findUserBookFor = function() return { status_id = STATUS.STATUS.READING } end },
       }
       function engine:isActive() return true end
@@ -80,6 +83,49 @@ describe("Dashboard Reading status picker", function()
     assert.is_table(findItem(menus[1].item_table, "Two — Currently Reading"))
   end)
 
+  it("saves a newly discovered page count without replacing a known one", function()
+    mocks.NetworkMgr._connected = true
+    local engine, saved = dashboard.app.engines.one
+    engine.provider.findUserBookFor = function() return { status_id = STATUS.STATUS.READING, page_count = 300 } end
+    engine.settings.updateBookSetting = function(_, file, data) saved = { file = file, pages = data.pages } end
+    dashboard:_showStatusPicker()
+    assert.same({ file = "/book.epub", pages = 300 }, saved)
+    saved = nil
+    engine.settings.readBookSettings = function() return { book_id = "one", pages = 200 } end
+    dashboard:_showStatusPicker()
+    assert.is_nil(saved)
+  end)
+
+  it("offers to check and initialize missing statuses", function()
+    local engine, question, checked = dashboard.app.engines.one, nil, false
+    engine.state.book_status = {}
+    engine.dialog_manager = { maybeConfirm = function(_, options) question = options end }
+    engine.cache = { queueReadingIfNoStatus = function(_, file, callback)
+      assert.equals("/book.epub", file)
+      checked = true
+      callback("marked")
+    end }
+    dashboard:_showStatusPicker()
+    assert.is_not_nil(question)
+    assert.matches("One", question.text)
+    assert.is_false(checked)
+    question.ok_callback()
+    assert.is_true(checked)
+  end)
+
+  it("does not offer to restart a removed or completed book", function()
+    local engine = dashboard.app.engines.one
+    engine.state.book_status = {}
+    engine.state.removed_book_id = "one"
+    dashboard:_showStatusPicker()
+    engine.state.removed_book_id = nil
+    engine.settings.getDocSettings = function()
+      return { readSetting = function() return { status = "complete" } end }
+    end
+    dashboard:_showStatusPicker()
+    assert.equals(2, #menus)
+  end)
+
   it("ignores a refresh if the link changes while it waits", function()
     mocks.NetworkMgr._connected = true
     local engine = dashboard.app.engines.one
@@ -89,6 +135,20 @@ describe("Dashboard Reading status picker", function()
       id = "replacement"
       return { status_id = STATUS.STATUS.FINISHED }
     end
+    dashboard:_showStatusPicker()
+    assert.is_table(findItem(menus[1].item_table, "One — Currently Reading"))
+  end)
+
+  it("ignores a refresh when the saved link table changes in place", function()
+    mocks.NetworkMgr._connected = true
+    local engine = dashboard.app.engines.one
+    local book = { book_id = "one" }
+    engine.settings.readBookSettings = function() return book end
+    engine.provider.findUserBookFor = function()
+      book.book_id = "replacement"
+      return { status_id = STATUS.STATUS.FINISHED, page_count = 300 }
+    end
+    engine.settings.updateBookSetting = function() error("must not update the replacement link") end
     dashboard:_showStatusPicker()
     assert.is_table(findItem(menus[1].item_table, "One — Currently Reading"))
   end)
