@@ -594,7 +594,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
       return bail(wifi_error)
     end
     local pending = self.settings.pending_updates:get(filename, self:_syncedBook(filename))
-    local result, reason, skipped = self.provider:pushProgress(current_read, value, update_type, filename)
+    local result, reason, skipped = self.provider:pushProgress(current_read, value, update_type, filename, nil, nil, immediate and callback ~= nil)
     if result then
       -- Sent, even if it's been cancelled since (e.g. by a suspend), so
       -- closing the book doesn't queue it again.
@@ -1087,6 +1087,10 @@ function SyncEngine:updateProgressValue(callback, value, update_type)
   self.wifi:withWifi(function(_wifi_enabled, wifi_error)
     if wifi_error then
       if callback then callback(nil, wifi_error) end
+      return
+    end
+    if self.ui.document ~= document then
+      if callback then callback(nil, _("Book changed before the update was sent")) end
       return
     end
     local refresh_error = self.cache:cacheUserBook()

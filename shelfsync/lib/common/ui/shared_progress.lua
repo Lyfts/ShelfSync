@@ -67,10 +67,13 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
     by_percentage and T(_("Set progress to %1%?"), chosen_value)
       or T(_("Set progress to local page %1 / %2?"), chosen_value, document:getPageCount()),
   }
-  local moves_backwards = {}
+  local moves_backwards, unknown = {}, {}
   for _target_index, target in ipairs(targets) do
     table.insert(confirmation_lines, T(_("%1: %2"),
       _(target.provider.label), target.preview_label))
+    if not (target.engine.state.book_status or {}).status_id then
+      table.insert(unknown, target)
+    end
     local remote_progress = tonumber(target.engine.provider:getRemoteProgress(
       target.engine.state.book_status, target.update_type
     ))
@@ -80,6 +83,9 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
   end
   if #moves_backwards > 0 then
     table.insert(confirmation_lines, "\n" .. T(_("This moves progress backward on: %1"), providerLabels(moves_backwards)))
+  end
+  if #unknown > 0 then
+    table.insert(confirmation_lines, "\n" .. T(_("Current progress is unknown and may be overwritten on: %1"), providerLabels(unknown)))
   end
   if #skipped > 0 then
     table.insert(confirmation_lines, "\n" .. T(_("Will be left unchanged: %1"), progressSkippedLabels(skipped)))
@@ -158,7 +164,7 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
       updateNextProvider()
     end,
   }
-  if #moves_backwards > 0 then
+  if #moves_backwards > 0 or #unknown > 0 then
     confirmation_dialog:confirm(confirm_options)
   else
     confirmation_dialog:maybeConfirm(confirm_options)

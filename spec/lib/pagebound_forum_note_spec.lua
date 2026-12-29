@@ -53,3 +53,26 @@ describe("Pagebound forum note progress", function()
     assert.same({}, posted)
   end)
 end)
+
+describe("Pagebound manual percentage", function()
+  it("uses the requested percentage instead of the live reader page", function()
+    local Provider = require("shelfsync/lib/pagebound/provider")
+    local sent_page, sent_value
+    local provider = setmetatable({
+      settings = { readBookSetting = function() return "book-1" end, pages = function() return 200 end },
+      state = { book_status = { total_page_count = 200 } },
+      ui = { document = { file = "/book", getPageCount = function() return 200 end },
+        getCurrentPage = function() return 10 end },
+      page_mapper = { getMappedPage = function() return 10 end },
+      api = { updateProgress = function(_, _, _, _, value, _, page)
+        sent_value, sent_page = value, page
+        return {}
+      end },
+    }, { __index = Provider })
+    provider:pushProgress(nil, 75, "percentage", "/book", nil, nil, true)
+    assert.equals(75, sent_value)
+    assert.is_nil(sent_page)
+    provider:pushProgress(nil, 75, "percentage", "/book")
+    assert.equals(10, sent_page)
+  end)
+end)

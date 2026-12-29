@@ -79,7 +79,7 @@ function Menus.bookOptions(app)
         end,
       })
     end
-    if provider.key ~= "librarything" then
+    if provider.key ~= "librarything" and provider.key ~= "goodreads" then
       table.insert(positions, {
         text = _(provider.label), enabled_func = available,
         callback = function() UIManager:broadcastEvent(Event:new(provider.prefix .. "PullPosition")) end,

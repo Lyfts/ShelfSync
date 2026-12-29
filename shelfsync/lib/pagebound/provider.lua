@@ -121,7 +121,7 @@ end
 
 -- `status` defaults to the open book's cached one; queued updates for other
 -- books pass their own, plus the time of a queued finish or progress update.
-function Pagebound:pushProgress(current_read, value, update_type, filename, status, finished_at)
+function Pagebound:pushProgress(current_read, value, update_type, filename, status, finished_at, manual)
   local book_id = self.settings:readBookSetting(filename, "book_id")
   if not book_id then
     return nil, "No linked book found on Pagebound"
@@ -136,7 +136,7 @@ function Pagebound:pushProgress(current_read, value, update_type, filename, stat
   local current_page
   if update_type == "pages" then
     current_page = tonumber(value)
-  elseif self.ui and self.ui.document and self.ui.document.file == filename and self.page_mapper then
+  elseif not manual and self.ui and self.ui.document and self.ui.document.file == filename and self.page_mapper then
     local local_page = self.ui:getCurrentPage()
     local document_pages = self.ui.document:getPageCount()
     if local_page and document_pages and document_pages > 0 then

@@ -28,7 +28,7 @@ describe("Provider dashboard actions", function()
     local actions = require("shelfsync/lib/pagebound/book_actions")
     local captured
     local engine = {
-      state = { book_status = {} },
+      state = { book_status = { status_id = require("shelfsync/lib/pagebound/constants").STATUS.READING } },
       ui = { document = {}, getCurrentPage = function() return 42 end },
       settings = { pages = function() return 200 end, bookLinked = function() return true end },
       provider = { getRemotePercent = function() return 25 end },
@@ -38,11 +38,34 @@ describe("Provider dashboard actions", function()
     local items = actions.items(engine)
     assert.equals(1, #items)
     assert.equals("Add forum note", items[1].text)
+    assert.is_true(items[1].enabled_func())
+    engine.state.book_status.status_id = require("shelfsync/lib/pagebound/constants").STATUS.FINISHED
+    assert.is_false(items[1].enabled_func())
     items[1].callback()
     assert.equals(42, captured[3])
     assert.equals(25, captured[6])
     assert.equals("note", captured[7])
     assert.is_true(captured[8])
+  end)
+
+  it("offers StoryGraph notes for books being read", function()
+    local actions = require("shelfsync/lib/storygraph/book_actions")
+    local status = require("shelfsync/lib/storygraph/constants").STATUS
+    local captured
+    local engine = { state = { book_status = { status_id = status.READING } },
+      ui = { document = {}, getCurrentPage = function() return 42 end },
+      settings = { pages = function() return 200 end }, isActive = function() return true end,
+      dialog_manager = { journalEntryForm = function(_, ...) captured = { ... } end } }
+    local items = actions.items(engine)
+    for _, item in ipairs(items) do
+      if item.text == "Add a note" then
+        item.callback()
+        assert.equals(42, captured[3])
+        assert.equals("note", captured[7])
+        return
+      end
+    end
+    error("StoryGraph note action missing")
   end)
 
   it("drops the book-action modules that only held progress editors", function()

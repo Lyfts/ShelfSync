@@ -157,4 +157,16 @@ describe("Edit progress per provider", function()
     assert.same({ engines.one }, updated)
     assert.matches("Left unchanged: Two", messages[#messages])
   end)
+
+  it("requires confirmation when the remote status is unknown", function()
+    engines.one.state.book_status.status_id = nil
+    local forced
+    engines.one.dialog_manager.confirm = function(_, options) forced = options.text end
+    progress:show()
+    findButton("One:").callback()
+    spin.value = 20
+    spin.callback(spin)
+    assert.matches("Current progress is unknown", forced)
+    assert.same({}, updated)
+  end)
 end)

@@ -75,4 +75,17 @@ describe("Shared manual progress", function()
     assert.matches("Could not fetch book information", reason)
     assert.is_nil(sent)
   end)
+
+  it("stops before refreshing if the document changes during the wifi wait", function()
+    engine.state.book_status = {}
+    local resume, refreshed, reason
+    engine.cache = { cacheUserBook = function() refreshed = true end }
+    engine.wifi = { withWifi = function(_, fn) resume = fn end }
+    engine:updateProgressAtLocalPage(function(_, err) reason = err end, 50)
+    engine.ui.document = { file = "/books/other.epub" }
+    resume(true)
+    assert.is_nil(refreshed)
+    assert.is_nil(sent)
+    assert.matches("Book changed", reason)
+  end)
 end)
