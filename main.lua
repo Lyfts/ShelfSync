@@ -421,7 +421,7 @@ function ShelfSyncApp:onUpdatePos()
   end
 end
 
-function ShelfSyncApp:onShelfSyncUpdateAllProgress()
+function ShelfSyncApp:onShelfSyncUpdateAllProgress(done_callback)
   if not self.ui.document then
     UIManager:show(InfoMessage:new {
       text = _("Unable to update reading progress: No book active"),
@@ -511,6 +511,7 @@ function ShelfSyncApp:onShelfSyncUpdateAllProgress()
         updateNext(index + 1)
       end, true, true)
     else
+      if type(done_callback) == "function" then done_callback() end
       showSummary()
     end
   end

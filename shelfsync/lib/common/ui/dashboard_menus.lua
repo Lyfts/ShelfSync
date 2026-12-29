@@ -8,6 +8,13 @@ local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 
 local Menus = {}
 
+local function unavailableReason(engine)
+  if not engine.settings:providerEnabled() then return _("Enable under Connections > Enabled services") end
+  if not engine.api:hasCredential() then return _("Sign in under Connections > Accounts and sign in") end
+  if not engine:isActive() then return _("Service unavailable; check account settings or update ShelfSync") end
+  if not engine.settings:bookLinked() then return _("Link this book first") end
+end
+
 function Menus.connections(app)
   local enabled, accounts = {}, {}
   for _index, provider in ipairs(PROVIDERS) do
@@ -56,6 +63,7 @@ function Menus.tracking(app)
     table.insert(items, {
       text = _(provider.label),
       enabled_func = function() return engine:isActive() and engine.settings:bookLinked() end,
+      unavailable_reason_func = function() return unavailableReason(engine) end,
       checked_func = function() return engine.settings:bookLinked() and engine.settings:syncEnabled() end,
       callback = function() engine.settings:setSync(not engine.settings:syncEnabled()) end,
     })
@@ -73,6 +81,7 @@ function Menus.bookOptions(app)
       table.insert(exceptions, {
         text = _(provider.label),
         enabled_func = available,
+        unavailable_reason_func = function() return unavailableReason(engine) end,
         sub_item_table_func = function()
           engine.cache:cacheUserBook()
           return provider.book_actions.items(engine)
@@ -82,12 +91,14 @@ function Menus.bookOptions(app)
     if provider.key ~= "librarything" and provider.key ~= "goodreads" then
       table.insert(positions, {
         text = _(provider.label), enabled_func = available,
+        unavailable_reason_func = function() return unavailableReason(engine) end,
         callback = function() UIManager:broadcastEvent(Event:new(provider.prefix .. "PullPosition")) end,
       })
     end
     if provider.key == "storygraph" or provider.key == "hardcover" then
       table.insert(editions, {
         text = _(provider.label), enabled_func = available,
+        unavailable_reason_func = function() return unavailableReason(engine) end,
         callback = function(menu)
           if provider.key == "storygraph" then
             engine.provider:showChangeEditionDialog(function() menu:updateItems() end)
@@ -112,6 +123,7 @@ function Menus.bookOptions(app)
         table.insert(items, {
           text = _(provider.label),
           enabled_func = function() return engine:isActive() and engine.settings:bookLinked() end,
+          unavailable_reason_func = function() return unavailableReason(engine) end,
           checked_func = function() return selected[provider.key] == true end,
           callback = function() selected[provider.key] = not selected[provider.key] end,
         })

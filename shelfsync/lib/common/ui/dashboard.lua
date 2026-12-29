@@ -48,7 +48,7 @@ function Dashboard:show()
   self:_closeHome()
   local document = self.app.ui.document
   local title, details = _("No book open"), _("Open a book to manage its reading and sync.")
-  local progress
+  local progress, needs_link
   if document then
     local props = document:getProps() or {}
     title = props.title and props.title ~= "" and props.title or _("Current book")
@@ -63,6 +63,7 @@ function Dashboard:show()
         .. "  ·  " .. tostring(math.floor(page * 100 / total + 0.5)) .. "%")
     end
     local linked = self:_linkedEngines()
+    needs_link = #linked == 0
     local names, status, mixed, unknown, tracking, saved_tracking = {}, nil, false, false, 0, 0
     for _index, engine in ipairs(linked) do
       table.insert(names, engine.label)
@@ -79,7 +80,7 @@ function Dashboard:show()
       end
     end
     table.insert(lines, #names > 0 and (_("Linked: ") .. table.concat(names, ", "))
-      or _("No services linked yet"))
+      or _("No services linked yet. Link this book to get started; sign in under Connections if needed."))
     if #names > 0 then
       local state = mixed and _("Mixed statuses") or (unknown and _("Some statuses unknown"))
         or (status and STATUS.STATUS_NAME[status] and _(STATUS.STATUS_NAME[status]))
@@ -94,17 +95,13 @@ function Dashboard:show()
 
   local View = require("shelfsync/lib/common/ui/dashboard_view")
   local dialog
-  dialog = View:new {
-    document = document,
-    progress = progress,
-    book_title = title,
-    book_details = details,
-    buttons = {
+  local buttons = {
       { { text = _("Sync now"), enabled = document ~= nil,
           callback = function() self:_syncNow() end },
         { text = _("Edit progress"), enabled = document ~= nil,
           callback = function()
-            SharedProgress:new { ui = self.app.ui, providers = PROVIDERS, engines = self.app.engines }:show()
+            SharedProgress:new { ui = self.app.ui, providers = PROVIDERS, engines = self.app.engines,
+              on_update = function() if self.home_dialog == dialog then self:show() end end }:show()
           end } },
       { { text = _("Reading status"), enabled = document ~= nil,
           callback = function() self:_showStatusPicker() end },
@@ -119,7 +116,17 @@ function Dashboard:show()
         { text = _("Connections"), callback = function() self:_showProvidersMenu() end } },
       { { text = _("Settings"), callback = function() self:_showSettingsMenu() end },
         { text = _("About"), callback = function() self:_showAbout() end } },
-    },
+  }
+  if needs_link then
+    buttons[1][1], buttons[2][2] = buttons[2][2], buttons[1][1]
+    buttons[1][1].text = _("Link this book")
+  end
+  dialog = View:new {
+    document = document,
+    progress = progress,
+    book_title = title,
+    book_details = details,
+    buttons = buttons,
     close_callback = function()
       if self.home_dialog == dialog then self.home_dialog = nil end
     end,
@@ -132,7 +139,10 @@ function Dashboard:_syncNow()
   local linked = self:_linkedEngines()
   for _index, engine in ipairs(linked) do
     if engine:isActive() and engine.provider.tracks_progress ~= false then
-      self.app:onShelfSyncUpdateAllProgress()
+      local dialog = self.home_dialog
+      self.app:onShelfSyncUpdateAllProgress(function()
+        if dialog and self.home_dialog == dialog then self:show() end
+      end)
       return
     end
   end
@@ -370,7 +380,7 @@ function Dashboard:_showMenu(title, item_table)
               label = (item.checked_func() and "☑  " or "☐  ") .. label
             end
             if item.enabled_func and not item.enabled_func() then
-              label = label .. "  ·  " .. _("Unavailable")
+              label = label .. "  ·  " .. (item.unavailable_reason_func and item.unavailable_reason_func() or _("Unavailable"))
             end
             return label
           end

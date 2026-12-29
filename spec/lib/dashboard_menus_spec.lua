@@ -66,6 +66,17 @@ describe("Dashboard service controls", function()
     assert.is_false(states.one.tracking)
   end)
 
+  it("explains why a service cannot be used", function()
+    local row = Menus.tracking(app)[4]
+    assert.matches("Enable under Connections", row.unavailable_reason_func())
+    states.two.enabled = true
+    app.engines.two.api.hasCredential = function() return false end
+    assert.matches("Sign in under Connections", row.unavailable_reason_func())
+    app.engines.two.api.hasCredential = function() return true end
+    states.two.linked = false
+    assert.matches("Link this book", row.unavailable_reason_func())
+  end)
+
   it("surfaces session-end sync in the dashboard settings", function()
     local CommonMenu = require("shelfsync/lib/common/menu")
     local StoryGraphSettings = require("shelfsync/lib/storygraph/settings")

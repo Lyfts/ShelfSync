@@ -120,6 +120,8 @@ describe("Edit progress per provider", function()
   end)
 
   it("still updates every eligible provider at once by page", function()
+    local refreshes = 0
+    progress.on_update = function() refreshes = refreshes + 1 end
     progress:show()
     findButton("Set all linked services at once").callback()
 
@@ -127,6 +129,7 @@ describe("Edit progress per provider", function()
     spin.callback(spin)
 
     assert.same({ engines.one, engines.two }, updated)
+    assert.equals(1, refreshes)
   end)
 
   it("enters a percentage for all providers directly", function()

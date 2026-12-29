@@ -93,6 +93,36 @@ describe("Dashboard Reading status picker", function()
     assert.matches("Tracking enabled in settings: 2/2", view.book_details)
   end)
 
+  it("highlights linking and explains sign-in when no services are linked", function()
+    local original_view = package.loaded["shelfsync/lib/common/ui/dashboard_view"]
+    local original_show = mocks.UIManager.show
+    local view
+    package.loaded["shelfsync/lib/common/ui/dashboard_view"] = { new = function(_, options) view = options; return options end }
+    mocks.UIManager.show = function() end
+    dashboard.app.ui.document.getProps = function() return { title = "Book" } end
+    dashboard.app.ui.document.getPageCount = function() return 200 end
+    for _, engine in pairs(dashboard.app.engines) do engine.settings.bookLinked = function() return false end end
+    dashboard:show()
+    mocks.UIManager.show = original_show
+    package.loaded["shelfsync/lib/common/ui/dashboard_view"] = original_view
+    assert.equals("Link this book", view.buttons[1][1].text)
+    assert.matches("sign in under Connections", view.book_details)
+  end)
+
+  it("refreshes the open dashboard after sync finishes but does not reopen a closed one", function()
+    local done, refreshes = nil, 0
+    dashboard.app.engines.one.provider.tracks_progress = true
+    dashboard.app.onShelfSyncUpdateAllProgress = function(_, callback) done = callback end
+    dashboard.show = function() refreshes = refreshes + 1 end
+    dashboard.home_dialog = {}
+    dashboard:_syncNow()
+    done()
+    assert.equals(1, refreshes)
+    dashboard.home_dialog = nil
+    done()
+    assert.equals(1, refreshes)
+  end)
+
   it("refreshes each status when online and keeps cached status on failure", function()
     mocks.NetworkMgr._connected = true
     dashboard.app.engines.one.provider.findUserBookFor = function()

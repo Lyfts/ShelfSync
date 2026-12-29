@@ -104,6 +104,7 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
       local target_index = 1
       local function finish()
         UIManager:close(progress_message)
+        if self.on_update then self.on_update() end
 
         local messages = {}
         if #succeeded > 0 then
