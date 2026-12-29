@@ -77,6 +77,7 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
     local remote_progress = tonumber(target.engine.provider:getRemoteProgress(
       target.engine.state.book_status, target.update_type
     ))
+    if (target.engine.state.book_status or {}).status_id then target.confirmed_remote = remote_progress end
     if remote_progress and target.value < remote_progress then
       table.insert(moves_backwards, target)
     end
@@ -141,24 +142,45 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
 
         local target = targets[target_index]
         target_index = target_index + 1
-        local call_ok = xpcall(function()
-          target.engine:updateProgressValue(function(result, reason)
-            if result then
-              table.insert(succeeded, target)
-            else
-              if reason then
-                target.engine.settings:debugWarn(target.engine.label .. ": manual progress update failed")
+        local function send(confirmed_remote)
+          if self.ui.document ~= document then
+            table.insert(stopped, target)
+            return updateNextProvider()
+          end
+          local call_ok = xpcall(function()
+            target.engine:updateProgressValue(function(result, reason, remote)
+              if reason == "progress_advanced" then
+                UIManager:close(progress_message)
+                target.engine.dialog_manager:confirm {
+                  text = T(_("Progress on %1 has advanced to %2. Update it backward to %3?"),
+                    _(target.provider.label), remote, target.value),
+                  ok_callback = function() UIManager:show(progress_message); send(remote) end,
+                  cancel_callback = function()
+                    table.insert(stopped, target)
+                    UIManager:show(progress_message)
+                    updateNextProvider()
+                  end,
+                }
+                return
               end
-              table.insert(failed, target)
-            end
+              if result then
+                table.insert(succeeded, target)
+              else
+                if reason then
+                  target.engine.settings:debugWarn(target.engine.label .. ": manual progress update failed")
+                end
+                table.insert(failed, target)
+              end
+              updateNextProvider()
+            end, target.value, target.update_type, confirmed_remote)
+          end, debug.traceback)
+          if not call_ok then
+            target.engine.settings:debugWarn(target.engine.label .. ": manual progress update raised an error")
+            table.insert(failed, target)
             updateNextProvider()
-          end, target.value, target.update_type)
-        end, debug.traceback)
-        if not call_ok then
-          target.engine.settings:debugWarn(target.engine.label .. ": manual progress update raised an error")
-          table.insert(failed, target)
-          updateNextProvider()
+          end
         end
+        send(target.confirmed_remote)
       end
 
       updateNextProvider()

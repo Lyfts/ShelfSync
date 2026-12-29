@@ -257,6 +257,71 @@ describe("SyncEngine pending updates", function()
       return pages
     end
 
+    it("checks progress again when a manual update reaches the serialized queue", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      calls.updatePage = {}
+      local queued, result, reason, advanced, interactive
+      engine.cache.serializeUpdate = function(_, fn, requested) queued, interactive = fn, requested end
+      engine:updateProgressValue(function(ok, err, current) result, reason, advanced = ok, err, current end,
+        100, "pages", 20)
+      assert.is_true(interactive)
+      engine.state.book_status.user_book_reads[1].progress_pages = 200
+      queued()
+      assert.is_nil(result)
+      assert.equals("progress_advanced", reason)
+      assert.equals(200, advanced)
+      assert.same({}, pagesSent())
+    end)
+
+    it("reports a provider exception once from a serialized manual update", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      local queued, count, reason = nil, 0, nil
+      engine.cache.serializeUpdate = function(_, fn) queued = fn end
+      engine.provider.pushProgress = function() error("provider failure") end
+      engine:updateProgressValue(function(_, err) count, reason = count + 1, err end, 100, "pages", 20)
+      queued()
+      assert.equals(1, count)
+      assert.matches("Could not update", reason)
+    end)
+
+    it("only marks editor updates as explicit manual values", function()
+      goOnline()
+      openBook()
+      UIManager:_runUntilIdle()
+      local flags = {}
+      engine.provider.pushProgress = function(_, _, _, _, _, _, _, manual)
+        table.insert(flags, manual and "manual" or "live")
+        return engine.state.book_status
+      end
+      engine:updatePageNow(function() end, 40, "pages")
+      engine:updateProgressValue(function() end, 40, "pages")
+      assert.same({ "live", "manual" }, flags)
+    end)
+
+    for _, known in ipairs({ true, false }) do
+      it("requests Wi-Fi for an editor update with " .. (known and "known" or "unknown") .. " status", function()
+        goOnline()
+        openBook()
+        UIManager:_runUntilIdle()
+        if not known then engine.state.book_status = {} end
+        calls.updatePage = {}
+        goOffline()
+        local original = Device.hasWifiRestore
+        Device.hasWifiRestore = function() return false end
+        local reason
+        engine:updateProgressValue(function(_, err) reason = err end, 100, "pages")
+        Device.hasWifiRestore = original
+        assert.is_not_nil(prompt)
+        prompt.cancel_callback()
+        assert.matches("Wi%-Fi is off", reason)
+        assert.same({}, pagesSent())
+      end)
+    end
+
     -- Runs and clears a one-off hook; returns true if the request should fail.
     local function runHook(name)
       local hook = hooks[name]

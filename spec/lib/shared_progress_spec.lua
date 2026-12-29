@@ -10,7 +10,7 @@ describe("Shared manual progress", function()
       label = "Hardcover",
       ui = { document = { file = "/books/current.epub", getPageCount = function() return 200 end } },
       settings = { pages = function() return remote_pages end, syncByRemotePages = function() return by_pages end },
-      provider = {},
+      provider = { getRemoteProgress = function() return 0 end },
       page_mapper = { getRemotePagePercent = function(_, page, total, remote)
         return page / total, remote and math.floor(page / total * remote + 0.5)
       end },
@@ -53,7 +53,7 @@ describe("Shared manual progress", function()
       refreshes = refreshes + 1
       engine.state.book_status = { status_id = "reading" }
     end }
-    engine.wifi = { withWifi = function(_, fn) fn(false, nil) end }
+    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) fn(false, nil) end }
 
     local result
     engine:updateProgressAtLocalPage(function(ok) result = ok end, 50)
@@ -66,7 +66,7 @@ describe("Shared manual progress", function()
   it("reports a failed status refresh instead of sending blind", function()
     engine.state.book_status = {}
     engine.cache = { cacheUserBook = function() return "offline" end }
-    engine.wifi = { withWifi = function(_, fn) fn(false, nil) end }
+    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) fn(false, nil) end }
 
     local result, reason
     engine:updateProgressAtLocalPage(function(ok, err) result, reason = ok, err end, 50)
@@ -80,12 +80,23 @@ describe("Shared manual progress", function()
     engine.state.book_status = {}
     local resume, refreshed, reason
     engine.cache = { cacheUserBook = function() refreshed = true end }
-    engine.wifi = { withWifi = function(_, fn) resume = fn end }
+    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) resume = fn end }
     engine:updateProgressAtLocalPage(function(_, err) reason = err end, 50)
     engine.ui.document = { file = "/books/other.epub" }
     resume(true)
     assert.is_nil(refreshed)
     assert.is_nil(sent)
     assert.matches("Book changed", reason)
+  end)
+
+  it("requests connectivity before refreshing an unknown status", function()
+    engine.state.book_status = {}
+    local reason, refreshed
+    engine.wifi = { whenConnected = function(_, fn) fn("offline") end }
+    engine.cache = { cacheUserBook = function() refreshed = true end }
+    engine:updateProgressValue(function(_, err) reason = err end, 10, "percentage")
+    assert.equals("offline", reason)
+    assert.is_nil(refreshed)
+    assert.is_nil(sent)
   end)
 end)

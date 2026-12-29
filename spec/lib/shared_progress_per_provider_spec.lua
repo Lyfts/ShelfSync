@@ -169,4 +169,29 @@ describe("Edit progress per provider", function()
     assert.matches("Current progress is unknown", forced)
     assert.same({}, updated)
   end)
+
+  it("asks again if progress advances while another service is updating", function()
+    local question, attempts = nil, 0
+    engines.two.dialog_manager.confirm = function(_, options) question = options end
+    engines.two.updateProgressValue = function(_, callback, value, kind, confirmed)
+      attempts = attempts + 1
+      if attempts == 1 then
+        assert.equals(0, confirmed)
+        callback(nil, "progress_advanced", 150)
+      else
+        assert.equals(150, confirmed)
+        table.insert(sent, { value = value, update_type = kind })
+        callback(true)
+      end
+    end
+    progress:show()
+    findButton("Set all linked services at once").callback()
+    spin.value = 50
+    spin.callback(spin)
+    assert.matches("has advanced", question.text)
+    assert.equals(1, attempts)
+    question.ok_callback()
+    assert.equals(2, attempts)
+    assert.same({ value = 100, update_type = "pages" }, sent[2])
+  end)
 end)
