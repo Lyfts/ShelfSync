@@ -108,6 +108,7 @@ describe("Edit progress per provider", function()
   it("updates only the chosen provider", function()
     progress:show()
     findButton("One:").callback()
+    findButton("Local page").callback()
 
     assert.is_table(spin)
     spin.value = 50
@@ -130,7 +131,7 @@ describe("Edit progress per provider", function()
 
   it("enters a percentage for all providers directly", function()
     progress:show()
-    findButton("Enter percentage").callback()
+    findButton("All: percentage").callback()
 
     assert.matches("Percentage", dialog.title)
     findButton("Set all linked services at once").callback()
@@ -151,7 +152,7 @@ describe("Edit progress per provider", function()
     engines.two.provider.canPushProgress = function() return false end
 
     progress:show()
-    findButton("Enter percentage").callback()
+    findButton("All: percentage").callback()
     findButton("Set all linked services at once").callback()
     spin.value = 75
     spin.callback(spin)
@@ -166,6 +167,7 @@ describe("Edit progress per provider", function()
     engines.one.dialog_manager.confirm = function(_, options) forced = options.text end
     progress:show()
     findButton("One:").callback()
+    findButton("Local page").callback()
     spin.value = 20
     spin.callback(spin)
     assert.matches("Current progress is unknown", forced)
@@ -199,7 +201,8 @@ describe("Edit progress per provider", function()
 
   it("sets an exact edition page for a single provider", function()
     progress:show()
-    findButton("One: Set edition page").callback()
+    findButton("One:").callback()
+    findButton("Edition page").callback()
     assert.equals("Set edition page", spin.title_text)
     assert.equals(400, spin.value_max)
     spin.value = 76
@@ -208,12 +211,43 @@ describe("Edit progress per provider", function()
     assert.matches("edition page 76", confirm_text)
   end)
 
+  it("offers only available methods and returns to the service list", function()
+    engines.one.settings.pages = function() return nil end
+    engines.one.provider.canPushProgress = function() return false end
+    progress:show()
+    findButton("One:").callback()
+    assert.is_not_nil(findButton("Local page"))
+    assert.is_nil(findButton("Percentage"))
+    assert.is_nil(findButton("Edition page"))
+    findButton("Back").callback()
+    assert.is_not_nil(findButton("One:"))
+  end)
+
+  it("lets a single provider use percentages independently of the bulk mode", function()
+    progress:show()
+    findButton("One:").callback()
+    findButton("Percentage").callback()
+    spin.value = 75
+    spin.callback(spin)
+    assert.same({ { value = 75, update_type = "percentage" } }, sent)
+  end)
+
+  it("does not open a progress editor for a different book", function()
+    progress:show()
+    findButton("One:").callback()
+    progress.ui.document = { file = "/other.epub", getPageCount = function() return 300 end }
+    findButton("Local page").callback()
+    assert.is_nil(spin)
+    assert.same({}, updated)
+  end)
+
   it("does not update a replacement link after preview", function()
     local book_id, confirm = "original"
     engines.one.settings.readBookSettings = function() return { book_id = book_id, edition_id = 1 } end
     engines.one.dialog_manager.maybeConfirm = function(_, options) confirm = options.ok_callback end
     progress:show()
     findButton("One:").callback()
+    findButton("Local page").callback()
     spin.value = 50
     spin.callback(spin)
     book_id = "replacement"

@@ -294,6 +294,7 @@ end
 
 function Progress:show(mode)
   if not self.ui.document then return end
+  local document = self.ui.document
   local by_percentage = mode == "percentage"
   local eligible, skipped = progressProviders(self)
   if #eligible == 0 then
@@ -317,21 +318,23 @@ function Progress:show(mode)
       text = (selected and "☑  " or "☐  ") .. label,
       callback = function()
         dialog:onClose()
-        self:show(next_mode)
+        if self.ui.document == document then self:show(next_mode) end
       end,
     }
   end
   local buttons = {
     {
-      modeButton(_("Enter pages"), not by_percentage, "pages"),
-      modeButton(_("Enter percentage"), by_percentage, "percentage"),
+      modeButton(_("All: pages"), not by_percentage, "pages"),
+      modeButton(_("All: percentage"), by_percentage, "percentage"),
     },
     {
       {
         text = _("Set all linked services at once"),
         callback = function()
           dialog:onClose()
-          pickProgress(self, eligible, skipped, by_percentage and "percentage" or "pages")
+          if self.ui.document == document then
+            pickProgress(self, eligible, skipped, by_percentage and "percentage" or "pages")
+          end
         end,
       },
     },
@@ -354,7 +357,27 @@ function Progress:show(mode)
         enabled = entry ~= nil and entry.skip_reason == nil,
         callback = function()
           dialog:onClose()
-          pickProgress(self, { entry }, nil, by_percentage and "percentage" or "pages")
+          if self.ui.document ~= document then return end
+          local methods, method_dialog = {}, nil
+          local function addMethod(label, entry_mode)
+            table.insert(methods, { { text = label, callback = function()
+              method_dialog:onClose()
+              if self.ui.document == document then pickProgress(self, { entry }, nil, entry_mode) end
+            end } })
+          end
+          addMethod(_("Local page"), "pages")
+          if not engine.provider.canPushProgress
+              or engine.provider:canPushProgress("percentage", document.file) then
+            addMethod(_("Percentage"), "percentage")
+          end
+          local pages = tonumber(engine.settings:pages())
+          if pages and pages > 0 then addMethod(_("Edition page"), "edition") end
+          table.insert(methods, { { text = _("Back"), callback = function()
+            method_dialog:onClose()
+            if self.ui.document == document then self:show(mode) end
+          end } })
+          method_dialog = ButtonDialog:new { title = _(provider.label) .. ": " .. _("Edit progress"), buttons = methods }
+          UIManager:show(method_dialog)
         end,
       })
       if #row == 2 then
@@ -364,19 +387,6 @@ function Progress:show(mode)
     end
   end
   if #row > 0 then table.insert(buttons, row) end
-
-  for _index, entry in ipairs(eligible) do
-    local pages = tonumber(entry.engine.settings:pages())
-    if pages and pages > 0 then
-      table.insert(buttons, { {
-        text = T(_("%1: Set edition page"), _(entry.provider.label)),
-        callback = function()
-          dialog:onClose()
-          pickProgress(self, { entry }, nil, "edition")
-        end,
-      } })
-    end
-  end
 
   dialog = ButtonDialog:new {
     title = _("Edit progress") .. (by_percentage and _(" — Percentage") or _(" — Pages")),

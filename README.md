@@ -113,7 +113,7 @@ To open the dashboard without the KOReader top bar, assign **ShelfSync: Open das
 ### Updating Progress & Notes
 Choose **Sync now** to send the open book's current position to eligible linked services. **Edit progress** lets you select a local page and preview each service's mapped progress before sending it. Service-specific note actions are under **Book options > Service-specific book actions**.
 
-For a linked edition with a known page count, **Edit progress** also offers an exact edition-page entry for that service. StoryGraph and Pagebound note dialogs let you adjust the position recorded with a note. You can edit progress manually even when automatic tracking is disabled.
+Choose a service in **Edit progress** to enter a local page, percentage, or, when its page count is known, an exact edition page. StoryGraph and Pagebound note dialogs let you adjust the position recorded with a note. You can edit progress manually even when automatic tracking is disabled.
 
 - Page and percentage controls use the provider's remote book mapping. Hardcover stores page numbers; other services may use percentages or edition pages.
 - Pagebound notes are posted to the book's forum, where other users may see them; their post title includes progress and page position.
@@ -134,7 +134,7 @@ With a book open, choose **Write a review** on the dashboard to open the review 
 Ratings range from 0 to 5 in quarter-star steps. Hardcover, LibraryThing, and Pagebound round down to half stars; StoryGraph, Fable, and Goodreads preserve quarter-star ratings. When ShelfSync detects that you finished a book, it offers to open the composer if at least one provider is eligible.
 
 ### Automatically Track Progress
-When enabled for a service, the plugin periodically syncs your progress. Choose **Automatic tracking** on the dashboard to change tracking for all active linked services or for individual services.
+When enabled for a service, the plugin periodically syncs your progress. The dashboard shows how many linked services are actively tracking and, when different, how many have tracking enabled in their saved settings. Choose **Automatic tracking** to change tracking for all active linked services or for individual services.
 - Updates are sent when paging, no more than once per minute (configurable).
 - When reaching the end of the document, the book is automatically marked as "Read"/"Finished".
 - If progress can't be sent for lack of a network (e.g. Wi-Fi is off), the book's latest progress is kept for up to 4 weeks and sent once the network is back, even after the book is closed. A finished status set by KOReader (e.g. by its end-of-book action) that can't be sent, for lack of a network or because the service rejects it, is also kept and retried the same way. If Goodreads accepts it, but the date it was finished can't be set, the date is tried up to 3 times while online, at least an hour apart, before it's given up on. A status chosen in ShelfSync's menus isn't kept for later. Progress isn't sent if the service has the book further along, or not as Currently Reading. Goodreads doesn't expose your progress to check against. Fable's reading list does expose it, and ShelfSync checks it before sending, but cannot identify a reread. Queued progress for both is only sent within a day to reduce the risk of overwriting newer progress.

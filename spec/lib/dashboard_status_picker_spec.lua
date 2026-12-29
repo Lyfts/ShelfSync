@@ -72,6 +72,27 @@ describe("Dashboard Reading status picker", function()
     assert.is_table(findItem(items, "Two — Currently Reading"))
   end)
 
+  it("distinguishes active tracking from saved settings on unavailable services", function()
+    local original_view = package.loaded["shelfsync/lib/common/ui/dashboard_view"]
+    local view
+    package.loaded["shelfsync/lib/common/ui/dashboard_view"] = {
+      new = function(_, options) view = options; return options end,
+    }
+    local original_show = mocks.UIManager.show
+    mocks.UIManager.show = function() end
+    dashboard.app.ui.document.getProps = function() return { title = "Book" } end
+    dashboard.app.ui.document.getPageCount = function() return 200 end
+    dashboard.app.ui.getCurrentPage = function() return 10 end
+    dashboard.app.engines.one.settings.syncEnabled = function() return true end
+    dashboard.app.engines.two.settings.syncEnabled = function() return true end
+    dashboard.app.engines.two.isActive = function() return false end
+    dashboard:show()
+    mocks.UIManager.show = original_show
+    package.loaded["shelfsync/lib/common/ui/dashboard_view"] = original_view
+    assert.matches("Active automatic tracking: 1/2", view.book_details)
+    assert.matches("Tracking enabled in settings: 2/2", view.book_details)
+  end)
+
   it("refreshes each status when online and keeps cached status on failure", function()
     mocks.NetworkMgr._connected = true
     dashboard.app.engines.one.provider.findUserBookFor = function()

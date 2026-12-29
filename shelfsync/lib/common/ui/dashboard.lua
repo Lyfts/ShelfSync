@@ -63,10 +63,13 @@ function Dashboard:show()
         .. "  ·  " .. tostring(math.floor(page * 100 / total + 0.5)) .. "%")
     end
     local linked = self:_linkedEngines()
-    local names, status, mixed, unknown, tracking = {}, nil, false, false, 0
+    local names, status, mixed, unknown, tracking, saved_tracking = {}, nil, false, false, 0, 0
     for _index, engine in ipairs(linked) do
       table.insert(names, engine.label)
-      if engine.settings:syncEnabled() then tracking = tracking + 1 end
+      if engine.settings:syncEnabled() then
+        saved_tracking = saved_tracking + 1
+        if engine:isActive() then tracking = tracking + 1 end
+      end
       local current = engine.state.book_status and engine.state.book_status.status_id
       if current then
         if status and status ~= current then mixed = true end
@@ -81,7 +84,10 @@ function Dashboard:show()
       local state = mixed and _("Mixed statuses") or (unknown and _("Some statuses unknown"))
         or (status and STATUS.STATUS_NAME[status] and _(STATUS.STATUS_NAME[status]))
       if state then table.insert(lines, _("Last known: ") .. state) end
-      table.insert(lines, _("Automatic tracking: ") .. tracking .. "/" .. #names)
+      table.insert(lines, _("Active automatic tracking: ") .. tracking .. "/" .. #names)
+      if saved_tracking ~= tracking then
+        table.insert(lines, _("Tracking enabled in settings: ") .. saved_tracking .. "/" .. #names)
+      end
     end
     details = table.concat(lines, "\n")
   end
