@@ -111,7 +111,7 @@ The shared reading status picker lets you choose which linked services to update
 To open the dashboard without the KOReader top bar, assign **ShelfSync: Open dashboard** from the **General** gesture actions to a gesture.
 
 ### Updating Progress & Notes
-Choose **Sync now** to send the open book's current position to eligible linked services. **Edit progress** lets you select a local page and preview each service's mapped progress before sending it. Service-specific note actions are under **Book options > Service-specific book actions**.
+Choose **Sync progress** to send the open book's current position to eligible linked services. **Edit progress** lets you select a local page and preview each service's mapped progress before sending it. Service-specific note actions are under **Book options > Service-specific book actions**.
 
 Choose a service in **Edit progress** to enter a local page, percentage, or, when its page count is known, an exact edition page. StoryGraph and Pagebound note dialogs let you adjust the position recorded with a note. You can edit progress manually even when automatic tracking is disabled.
 

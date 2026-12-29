@@ -72,6 +72,16 @@ describe("Dashboard Reading status picker", function()
     assert.is_table(findItem(items, "Two — Currently Reading"))
   end)
 
+  it("opens statuses directly for the only active linked service", function()
+    dashboard.app.engines.two.isActive = function() return false end
+    dashboard:_showStatusPicker()
+
+    assert.equals("Reading status — One", menus[1].title)
+    findItem(menus[1].item_table, "Read").callback()
+    assert.same({ one = true }, set_calls[1].selected)
+    assert.equals(STATUS.STATUS.FINISHED, set_calls[1].status)
+  end)
+
   it("distinguishes active tracking from saved settings on unavailable services", function()
     local original_view = package.loaded["shelfsync/lib/common/ui/dashboard_view"]
     local view

@@ -96,7 +96,7 @@ function Dashboard:show()
   local View = require("shelfsync/lib/common/ui/dashboard_view")
   local dialog
   local buttons = {
-      { { text = _("Sync now"), enabled = document ~= nil,
+      { { text = _("Sync progress"), enabled = document ~= nil,
           callback = function() self:_syncNow() end },
         { text = _("Edit progress"), enabled = document ~= nil,
           callback = function()
@@ -277,6 +277,12 @@ function Dashboard:_openStatusPicker()
       text = _("Link this book to an active service before changing its status."),
       icon = "notice-warning",
     })
+    return
+  end
+
+  if #linked == 1 then
+    local provider = linked[1]
+    self:_showMenu(_("Reading status") .. " — " .. _(provider.label), self:_statusItems({ [provider.key] = true }))
     return
   end
 

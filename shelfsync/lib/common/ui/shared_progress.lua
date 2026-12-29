@@ -30,7 +30,7 @@ local function progressProviders(self)
         local status_name = provider.constants.STATUS_NAME[status_id]
         entry.skip_reason = status_name
             and T(_("not currently reading (%1)"), _(status_name))
-          or _("reading status is unknown; use Sync now to refresh it")
+          or _("reading status is unknown; use Sync progress to refresh it")
         table.insert(skipped, entry)
       elseif engine.provider.requires_remote_page_count
           and (not tonumber(engine.settings:pages()) or tonumber(engine.settings:pages()) <= 0) then
@@ -313,6 +313,40 @@ function Progress:show(mode)
     if not by_key[entry.provider.key] then by_key[entry.provider.key] = entry end
   end
 
+  local linked_count = 0
+  for _index, provider in ipairs(self.providers) do
+    local engine = self.engines[provider.key]
+    if engine and engine.settings:bookLinked() then linked_count = linked_count + 1 end
+  end
+  local function showMethods(entry, show_back)
+    local engine, provider = entry.engine, entry.provider
+    local methods, method_dialog = {}, nil
+    local function addMethod(label, entry_mode)
+      table.insert(methods, { { text = label, callback = function()
+        method_dialog:onClose()
+        if self.ui.document == document then pickProgress(self, { entry }, nil, entry_mode) end
+      end } })
+    end
+    addMethod(_("Local page"), "pages")
+    if not engine.provider.canPushProgress or engine.provider:canPushProgress("percentage", document.file) then
+      addMethod(_("Percentage"), "percentage")
+    end
+    local pages = tonumber(engine.settings:pages())
+    if pages and pages > 0 then addMethod(_("Edition page"), "edition") end
+    if show_back then
+      table.insert(methods, { { text = _("Back"), callback = function()
+        method_dialog:onClose()
+        if self.ui.document == document then self:show(mode) end
+      end } })
+    end
+    method_dialog = ButtonDialog:new { title = _(provider.label) .. ": " .. _("Edit progress"), buttons = methods }
+    UIManager:show(method_dialog)
+  end
+  if linked_count == 1 then
+    showMethods(eligible[1], false)
+    return
+  end
+
   local dialog
   local function modeButton(label, selected, next_mode)
     return {
@@ -359,26 +393,7 @@ function Progress:show(mode)
         callback = function()
           dialog:onClose()
           if self.ui.document ~= document then return end
-          local methods, method_dialog = {}, nil
-          local function addMethod(label, entry_mode)
-            table.insert(methods, { { text = label, callback = function()
-              method_dialog:onClose()
-              if self.ui.document == document then pickProgress(self, { entry }, nil, entry_mode) end
-            end } })
-          end
-          addMethod(_("Local page"), "pages")
-          if not engine.provider.canPushProgress
-              or engine.provider:canPushProgress("percentage", document.file) then
-            addMethod(_("Percentage"), "percentage")
-          end
-          local pages = tonumber(engine.settings:pages())
-          if pages and pages > 0 then addMethod(_("Edition page"), "edition") end
-          table.insert(methods, { { text = _("Back"), callback = function()
-            method_dialog:onClose()
-            if self.ui.document == document then self:show(mode) end
-          end } })
-          method_dialog = ButtonDialog:new { title = _(provider.label) .. ": " .. _("Edit progress"), buttons = methods }
-          UIManager:show(method_dialog)
+          showMethods(entry, true)
         end,
       })
       if #row == 2 then
