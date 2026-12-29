@@ -69,8 +69,8 @@ local function decode_json(text)
   return nil
 end
 
-local function pagebound_date()
-  local month, day, year = os.date("%m/%d/%Y"):match("^(%d+)/(%d+)/(%d+)$")
+local function pagebound_date(timestamp)
+  local month, day, year = os.date("%m/%d/%Y", timestamp):match("^(%d+)/(%d+)/(%d+)$")
   return ("%d/%d/%s"):format(tonumber(month), tonumber(day), year)
 end
 
@@ -640,21 +640,24 @@ local function shelf_ids(shelves)
   return init_array(ids)
 end
 
-local function status_payload(status_id, existing)
+local function status_payload(status_id, existing, finished_timestamp)
   local target_status = PAGEBOUND.SYSTEM_STATUS[status_id]
   if not target_status then return nil end
 
   local today = pagebound_date()
+  local finish_time = tonumber(finished_timestamp)
+  local finish_date = status_id == PAGEBOUND.STATUS.FINISHED and finish_time
+    and pagebound_date(finish_time) or today
   local was_finished = existing and existing.status_id == PAGEBOUND.STATUS.FINISHED
   local started_at = existing and existing.started_reading_at
   local finished_at = existing and existing.finished_reading_at
   if not started_at or started_at == "" or (status_id == PAGEBOUND.STATUS.READING and was_finished) then
-    started_at = today
+    started_at = finish_date
   end
   -- Pagebound's own create/update requests include a formatted date here even
   -- for non-finished statuses, so mirror that instead of sending an empty string.
   if status_id == PAGEBOUND.STATUS.FINISHED or not finished_at or finished_at == "" then
-    finished_at = today
+    finished_at = finish_date
   end
 
   return {
@@ -667,7 +670,9 @@ local function status_payload(status_id, existing)
     date = (existing and existing.date_added) or today,
     started_reading_at = started_at or "",
     finished_reading_at = finished_at or "",
-    challenge_year = existing and existing.challenge_year or json.util.null,
+    -- Finishing a book opts it into the goal for its finished date's year.
+    challenge_year = status_id == PAGEBOUND.STATUS.FINISHED and tonumber(finished_at:match("(%d%d%d%d)$"))
+      or (existing and existing.challenge_year) or json.util.null,
     format = (existing and existing.format) or "print",
     tracking_mode = (existing and existing.tracking_mode) or "pages",
     -- Captured Pagebound status create/update calls leave this blank. Progress
@@ -677,10 +682,10 @@ local function status_payload(status_id, existing)
   }
 end
 
-function PageboundApi:updateUserBook(book_id, status_id, _page_count, book_uuid)
+function PageboundApi:updateUserBook(book_id, status_id, _page_count, book_uuid, finished_timestamp)
   if not book_id then return nil end
   book_uuid = linked_book_uuid(self, book_id, book_uuid)
-  local payload = status_payload(status_id, nil)
+  local payload = status_payload(status_id, nil, finished_timestamp)
   if not payload then return nil end
   payload.user_book.book_id = tonumber(book_id) or book_id
 
@@ -693,7 +698,7 @@ function PageboundApi:updateUserBook(book_id, status_id, _page_count, book_uuid)
   end
   local code
   if existing and existing.id then
-    payload = status_payload(status_id, existing)
+    payload = status_payload(status_id, existing, finished_timestamp)
     code = self:request("/api/v1/user_books/" .. urlencode(existing.user_book_uuid or existing.id), "PUT", payload)
   else
     payload.user_book.status = payload.status

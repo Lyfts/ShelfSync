@@ -64,6 +64,8 @@ local AutoWifi = require("shelfsync/lib/common/auto_wifi")
 local Cache = require("shelfsync/lib/common/cache")
 local PageMapper = require("shelfsync/lib/common/page_mapper")
 local SyncEngine = require("shelfsync/lib/common/sync_engine")
+local KoboSleepSync = require("shelfsync/lib/common/kobo_sleep_sync")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 local User = require("shelfsync/lib/common/user")
 
 local DialogManager = require("shelfsync/lib/common/ui/dialog_manager")
@@ -220,6 +222,8 @@ function ShelfSyncApp:_buildEngine(provider, settings, plugin_settings)
     state = state,
   }
 
+  cache.on_reading = function(filename, report) return engine:sendProgressNow(filename, report) end
+
   settings:subscribe(function(field, change, original_value)
     engine:onSettingsChanged(field, change, original_value)
   end)
@@ -305,6 +309,7 @@ function ShelfSyncApp:init()
 
   self:onDispatcherRegisterActions()
   self.ui.menu:registerToMainMenu(self)
+  KoboSleepSync.register(self)
 end
 
 function ShelfSyncApp:startReadCache()
@@ -589,10 +594,12 @@ function ShelfSyncApp:onShelfSyncSetCommonStatus(status_id, done_callback, selec
         table.insert(failed, engine.label)
         return updateNext(index + 1)
       end
-      engine.cache:queueBookStatus(filename, status_id, function(saved)
-        table.insert(saved and updated or failed, engine.label)
-        updateNext(index + 1)
-      end)
+      engine.cache:queueBookStatus(filename, status_id, function(saved, reason)
+        StatusMessage.result(engine.label, saved and _("Status updated.") or (_("Status could not be updated")
+          .. (reason and (" (" .. tostring(reason) .. ")") or "")), not saved)
+        table.insert(saved and updated or failed, engine.label .. (not saved and reason and (" (" .. tostring(reason) .. ")") or ""))
+        UIManager:nextTick(function() updateNext(index + 1) end)
+      end, true)
     end
     updateNext(1)
   end
@@ -621,7 +628,7 @@ end
 
 function ShelfSyncApp:onSuspend()
   for _, engine in pairs(self.engines) do
-    engine:onSuspend()
+    engine:onSuspend(self._sleep_progress_attempted)
   end
 end
 

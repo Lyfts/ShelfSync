@@ -13,6 +13,7 @@ local VERSION = require("shelfsync_version")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
 local FABLE = require("shelfsync/lib/fable/constants")
+local getTimezone = require("shelfsync/lib/fable/timezone")
 
 local base_url = "https://api.fable.co"
 local identitytoolkit_url = "https://www.googleapis.com/identitytoolkit/v3/relyingparty"
@@ -419,11 +420,43 @@ function FableApi:findUserBook(book_id, _user_id)
 
   local status = _t.dig(data, "response", "status")
 
-  return {
+  local result = {
     id = book_id,
     book_id = book_id,
     status_id = STATUS_BY_SYSTEM_TYPE[status],
   }
+  if result.status_id == FABLE.STATUS.READING then
+    result.reading_progress = self:findReadingProgress(book_id)
+  end
+  return result
+end
+
+-- The reading list is paginated. Only follow offsets on our own API, never a
+-- server-provided URL directly (request attaches the user's credentials).
+function FableApi:findReadingProgress(book_id)
+  local offset, seen = 0, {}
+  local timezone = urlencode(getTimezone() or "UTC")
+  while not seen[offset] do
+    seen[offset] = true
+    local code, data = self:request("/api/v2/reading?timezone=" .. timezone .. "&limit=10&offset=" .. offset, "GET")
+    if code ~= 200 or type(data) ~= "table" or type(data.books) ~= "table" then
+      return nil, "Failed to fetch Fable reading progress"
+    end
+    for _, book in ipairs(data.books) do
+      if tostring(book.id) == tostring(book_id) then
+        if type(book.reading_progress) == "table" then return book.reading_progress end
+        return nil, "Fable did not return reading progress for this book"
+      end
+    end
+    if not data.next or (json.util and data.next == json.util.null) then
+      return nil, "Book not found in Fable's reading list"
+    end
+    if type(data.next) ~= "string" then return nil, "Invalid Fable reading list pagination" end
+    local next_offset = tonumber(data.next:match("[?&]offset=(%d+)"))
+    if not next_offset or next_offset <= offset then return nil, "Invalid Fable reading list pagination" end
+    offset = next_offset
+  end
+  return nil, "Invalid Fable reading list pagination"
 end
 
 -- Fable's own book/search-result page_count is always null (see
@@ -694,6 +727,14 @@ end
 -- trying to map this endpoint's own response `status` field (which uses a
 -- reading-session vocabulary like "reading", not the shelving vocabulary
 -- STATUS_BY_SYSTEM_TYPE expects) -- same pattern as Goodreads' updateProgress.
+-- Fable records streak activity separately from a progress update. The
+-- endpoint records the current day in the supplied IANA timezone.
+function FableApi:markReadingDay(book_id, timezone)
+  if not book_id or not timezone then return false end
+  local code = self:request("/api/v2/reading/books/" .. book_id .. "/streaks", "POST", { timezone = timezone })
+  return code ~= nil and code >= 200 and code < 300
+end
+
 function FableApi:updateProgress(book_id, value, update_type, page_count)
   -- Fable rejects an empty social_accounts encoded as a JSON object ("{}")
   -- with a 400 -- it must be an empty array ("[]"). An empty Lua table is

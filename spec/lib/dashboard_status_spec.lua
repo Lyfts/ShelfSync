@@ -36,7 +36,8 @@ describe("Dashboard shared status", function()
         settings = { bookLinked = function() return true end,
           readBookSetting = function() return name .. "-id" end },
         dialog_manager = { maybeConfirm = function(_, options) options.ok_callback() end },
-        cache = { queueBookStatus = function(_, filename, status, callback)
+        cache = { queueBookStatus = function(_, filename, status, callback, interactive)
+          assert.is_true(interactive)
           table.insert(sent, { name = name, file = filename, status = status })
           callback(name ~= "fable")
         end },
@@ -49,14 +50,16 @@ describe("Dashboard shared status", function()
 
   it("updates only selected services and reports a failed write", function()
     app:onShelfSyncSetCommonStatus(STATUS.READING, nil, { fable = true })
+    UIManager:_runUntilIdle()
     assert.same({ { name = "fable", file = "/book.epub", status = STATUS.READING } }, sent)
-    assert.matches("could not be updated on fable", messages[1])
+    assert.matches("could not be updated on fable", messages[#messages])
   end)
 
   it("skips unsupported paused statuses and reports them", function()
     app:onShelfSyncSetCommonStatus(STATUS.PAUSED, nil, { storygraph = true, fable = true, librarything = true })
+    UIManager:_runUntilIdle()
     assert.same({ { name = "storygraph", file = "/book.epub", status = STATUS.PAUSED } }, sent)
-    assert.matches("not supported on fable, librarything", messages[1])
+    assert.matches("not supported on fable, librarything", messages[#messages])
   end)
 
   it("does not change a different book linked while confirmation is open", function()
@@ -67,6 +70,6 @@ describe("Dashboard shared status", function()
     book_id = "replacement"
     confirm()
     assert.same({}, sent)
-    assert.matches("could not be updated on storygraph", messages[1])
+    assert.matches("could not be updated on storygraph", messages[#messages])
   end)
 end)

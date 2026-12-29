@@ -4,6 +4,7 @@ local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 
 local PROVIDERS = require("shelfsync/lib/common/constants/providers")
+local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 
 local Menus = {}
 
@@ -161,11 +162,13 @@ function Menus.bookOptions(app)
                   table.insert(failed, engine.label)
                   return nextTarget(index + 1)
                 end
-                engine.cache:queueBookRemoval(document.file, function(ok)
-                  table.insert(ok and succeeded or failed, engine.label)
+                engine.cache:queueBookRemoval(document.file, function(ok, reason)
+                  StatusMessage.result(engine.label, ok and _("Status removed.") or (_("Status could not be removed")
+                    .. (reason and (" (" .. tostring(reason) .. ")") or "")), not ok)
+                  table.insert(ok and succeeded or failed, engine.label .. (not ok and reason and (" (" .. tostring(reason) .. ")") or ""))
                   if ok then selected[target.key] = nil end
-                  nextTarget(index + 1)
-                end)
+                  UIManager:nextTick(function() nextTarget(index + 1) end)
+                end, true)
               end
               nextTarget(1)
             end,

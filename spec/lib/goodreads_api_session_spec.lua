@@ -6,6 +6,7 @@ local socketutil = require("socketutil")
 local Trapper = require("ui/trapper")
 local NetworkManager = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
+local logger = require("shelfsync/lib/common/safe_logger")
 
 describe("GoodreadsApi session cookies", function()
   local api, requests, responses, settings_data, sent_cookies, timeouts
@@ -374,5 +375,268 @@ describe("GoodreadsApi session cookies", function()
     assert.equals("https://www.goodreads.com/shelf/add_to_shelf", requests[2].url)
     assert.equals("token-for-fresh", requests[2].headers["X-CSRF-Token"])
     assert.equals("goodreads-session=secret; _session_id2=fresh", sent_cookies[2])
+  end)
+
+  it("reports a rejected cookie when a page ends up on the sign-in page", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 302, headers = { location = "https://www.goodreads.com/user/sign_in" } }
+    responses[2] = {
+      code = 200,
+      body = '<form action="/user/sign_in"><input name="email" /></form>',
+      headers = {},
+    }
+
+    local _, _, _, err = api:request("https://www.goodreads.com/book/show/1")
+
+    assert.equals("Unauthorized", err)
+    assert.stub(api.notifyAuthFailure).was_called(1)
+  end)
+
+  it("doesn't mistake a search for \"signin\" for the sign-in page", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 200, body = "results", headers = {} }
+
+    local code, _, _, err = api:request("https://www.goodreads.com/search?q=signing")
+
+    assert.equals(200, code)
+    assert.is_nil(err)
+    assert.stub(api.notifyAuthFailure).was_not_called()
+  end)
+
+  it("reports a rejected cookie instead of updating a shelf from the signed-out homepage", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = {
+      code = 200,
+      body = '<meta name="csrf-token" content="anon" /><a href="/user/sign_in">Sign in</a>',
+      headers = {},
+    }
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.is_nil(result)
+    assert.equals(1, #requests)
+    assert.stub(api.notifyAuthFailure).was_called(1)
+  end)
+
+  describe("when the homepage is signed out and the cookie-refresher is set up", function()
+    local signed_out = {
+      code = 200,
+      body = '<meta name="csrf-token" content="anon" /><a href="/user/sign_in">Sign in</a>',
+      headers = {},
+    }
+
+    before_each(function()
+      stub(api, "notifyAuthFailure")
+      settings_data.cookie_refresh_url = "http://127.0.0.1:5080"
+      settings_data.cookie_refresh_token = "refresh-token"
+      responses[1] = signed_out
+      responses[2] = { code = 200, body = "goodreads-session=refreshed" }
+    end)
+
+    it("refreshes the cookie and goes on with the change", function()
+      responses[3] = {
+        code = 200,
+        body = '<meta name="csrf-token" content="fresh-csrf"><a href="/user/show/123">',
+      }
+      responses[4] = { code = 302, headers = { location = "/review/list" } }
+
+      local result = api:removeRead("42")
+
+      assert.same({ id = "42" }, result)
+      assert.equals("http://127.0.0.1:5080/refresh", requests[2].url)
+      assert.is_truthy(requests[4].source:find("authenticity_token=fresh-csrf", 1, true))
+      assert.equals("goodreads-session=refreshed", sent_cookies[4])
+      assert.equals("goodreads-session=refreshed", settings_data.session_cookie)
+      assert.stub(api.notifyAuthFailure).was_not_called()
+    end)
+
+    it("reports the session, without sending the change, if it's still signed out", function()
+      api.last_csrf = "stale"
+      responses[3] = signed_out
+
+      assert.is_nil(api:removeRead("42"))
+
+      assert.equals(3, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+
+    it("reports the session, without sending the change, if the cookie-refresher fails", function()
+      responses[2] = { code = 500, body = "" }
+
+      assert.is_nil(api:removeRead("42"))
+
+      assert.equals(2, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+  end)
+
+  it("doesn't take another page that links to sign-in for a rejected cookie", function()
+    stub(api, "notifyAuthFailure")
+    responses[1] = { code = 200, body = '<a href="/user/sign_in">Sign in</a>', headers = {} }
+
+    local code, _, _, err = api:request("https://www.goodreads.com/book/show/1")
+
+    assert.equals(200, code)
+    assert.is_nil(err)
+    assert.stub(api.notifyAuthFailure).was_not_called()
+  end)
+
+  local homepage = {
+    code = 200,
+    body = '<meta name="csrf-token" content="token" /><a href="/user/show/1">Me</a>',
+    headers = {},
+  }
+  local bot_check = { code = 202, body = "challenge", headers = { ["x-amzn-waf-action"] = "challenge" } }
+
+  it("takes a shelf Goodreads accepted as set when reading it back hits the bot check", function()
+    responses[1] = homepage
+    responses[2] = { code = 200, body = "ok", headers = {} }
+    responses[3] = bot_check
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.equals(3, #requests)
+    assert.equals(2, result.status_id)
+    assert.equals("286957", result.book_id)
+    assert.equals("currently-reading", result.shelf)
+  end)
+
+  it("doesn't take a shelf as set when the change itself hit the bot check", function()
+    responses[1] = homepage
+    responses[2] = bot_check
+    responses[3] = bot_check
+
+    local result = api:updateUserBook("286957", 2)
+
+    assert.is_nil(result)
+    assert.equals(2, #requests)
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  describe("when the session expires between the homepage and the change", function()
+    before_each(function()
+      stub(api, "notifyAuthFailure")
+      responses[1] = homepage
+      responses[2] = {
+        code = 200,
+        body = '<form action="/user/sign_in"><input name="email" /></form>',
+        headers = {},
+      }
+      responses[3] = bot_check
+    end)
+
+    after_each(function()
+      assert.equals(2, #requests)
+      assert.stub(api.notifyAuthFailure).was_called(1)
+    end)
+
+    it("doesn't take a shelf as set", function()
+      assert.is_nil(api:updateUserBook("286957", 3))
+    end)
+
+    it("doesn't take progress as sent", function()
+      assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    end)
+
+    it("doesn't take a book as removed", function()
+      assert.is_nil(api:removeRead("286957"))
+    end)
+  end)
+
+  it("says Goodreads didn't answer when a request times out", function()
+    responses[1] = { code = "timeout", body = "", headers = {} }
+
+    assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    assert.matches("didn't answer", api:lastFailureReason())
+  end)
+
+  it("doesn't take progress stopped by the bot check as sent", function()
+    responses[1] = homepage
+    responses[2] = bot_check
+
+    local result = api:updateProgress("286957", 33, "percent")
+
+    assert.is_nil(result)
+    assert.equals(2, #requests)
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  it("says the bot check stopped a write that couldn't get a CSRF token", function()
+    responses[1] = bot_check
+
+    assert.is_nil(api:updateProgress("286957", 33, "percent"))
+    assert.matches("bot check", api:lastFailureReason())
+  end)
+
+  describe("when a request isn't answered", function()
+    local logged, verbose
+
+    before_each(function()
+      logged, verbose = {}, {}
+      stub(logger, "warn", function(text) table.insert(logged, text) end)
+      api.settings.debugWarn = function(_, text) table.insert(verbose, text) end
+    end)
+
+    after_each(function() logger.warn:revert() end)
+
+    -- The book's only named in the log with verbose logging on.
+    local function assertBookOnlyInVerboseLog()
+      assert.is_true(#logged > 0)
+      assert.is_nil(table.concat(logged, "\n"):find("286957", 1, true))
+      assert.is_truthy(table.concat(verbose, "\n"):find("286957", 1, true))
+    end
+
+    it("doesn't log which book it was for while offline", function()
+      NetworkManager.isConnected:revert()
+      stub(NetworkManager, "isConnected", function() return false end)
+
+      api:findUserBook("286957")
+
+      assert.equals(0, #requests)
+      assertBookOnlyInVerboseLog()
+    end)
+
+    it("doesn't log which book it was for when it's interrupted", function()
+      Trapper.dismissableRunInSubprocess:revert()
+      stub(Trapper, "dismissableRunInSubprocess", function() return false end)
+
+      api:findUserBook("286957")
+
+      assertBookOnlyInVerboseLog()
+    end)
+  end)
+
+  it("only names the book in the verbose log when its page is read after a progress update", function()
+    local logged, verbose = {}, {}
+    stub(logger, "info", function(text) table.insert(logged, text) end)
+    stub(logger, "warn", function(text) table.insert(logged, text) end)
+    finally(function()
+      logger.info:revert()
+      logger.warn:revert()
+    end)
+    api.settings.debugLog = function(_, text) table.insert(verbose, text) end
+    responses[1] = homepage
+    responses[2] = { code = 200, body = "{}", headers = {} }
+    responses[3] = { code = 302, headers = { location = "/book/show/286957-some-title?ref=some-title" } }
+    responses[4] = { code = 200, body = "page", headers = {} }
+
+    api:updateProgress("286957", 33, "percent")
+
+    assert.equals(4, #requests)
+    local log = table.concat(logged, "\n")
+    assert.is_truthy(log:find("url=https://www.goodreads.com/book/show/[id] code=302", 1, true))
+    assert.is_nil(log:find("286957", 1, true))
+    assert.is_nil(log:find("some-title", 1, true))
+    assert.is_truthy(table.concat(verbose, "\n"):find("/book/show/286957-some-title?ref=some-title", 1, true))
+  end)
+
+  it("has no failure reason once a request gets through", function()
+    responses[1] = bot_check
+    api:updateProgress("286957", 33, "percent")
+    responses[2] = homepage
+
+    api:refreshSession()
+
+    assert.is_nil(api:lastFailureReason())
   end)
 end)

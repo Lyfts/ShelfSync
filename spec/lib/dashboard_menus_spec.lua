@@ -106,7 +106,8 @@ describe("Dashboard service controls", function()
       local key, engine = provider.key, app.engines[provider.key]
       engine.label = provider.label
       engine.dialog_manager = { maybeConfirm = function(_, options) options.ok_callback() end }
-      engine.cache = { queueBookRemoval = function(_, file, callback)
+      engine.cache = { queueBookRemoval = function(_, file, callback, interactive)
+        assert.is_true(interactive)
         table.insert(removed, { key = key, file = file })
         callback(key == "one")
       end }
@@ -116,6 +117,7 @@ describe("Dashboard service controls", function()
     items[1].callback()
     items[2].callback()
     items[3].callback()
+    UIManager:_runUntilIdle()
     UIManager.show = original_show
     assert.same({ { key = "one", file = "/book.epub" }, { key = "two", file = "/book.epub" } }, removed)
     assert.matches("Removed from: One", message)
