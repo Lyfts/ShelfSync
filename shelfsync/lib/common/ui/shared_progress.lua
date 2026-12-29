@@ -110,7 +110,11 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
           table.insert(messages, T(_("Updated progress on: %1"), providerLabels(succeeded)))
         end
         if #failed > 0 then
-          table.insert(messages, T(_("Could not update progress on: %1"), providerLabels(failed)))
+          local labels = {}
+          for _index, target in ipairs(failed) do
+            table.insert(labels, _(target.provider.label) .. (target.failure_reason and (": " .. target.failure_reason) or ""))
+          end
+          table.insert(messages, T(_("Could not update progress on: %1"), table.concat(labels, "; ")))
         end
         if #stopped > 0 then
           table.insert(messages, T(_("Stopped before updating: %1"), providerLabels(stopped)))
@@ -169,6 +173,7 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
               else
                 if reason then
                   target.engine.settings:debugWarn(target.engine.label .. ": manual progress update failed")
+                  if type(reason) == "string" and reason ~= "" then target.failure_reason = reason end
                 end
                 table.insert(failed, target)
               end
@@ -177,6 +182,7 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
           end, debug.traceback)
           if not call_ok then
             target.engine.settings:debugWarn(target.engine.label .. ": manual progress update raised an error")
+            target.failure_reason = _("An unexpected error occurred")
             table.insert(failed, target)
             updateNextProvider()
           end

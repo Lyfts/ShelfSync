@@ -236,4 +236,15 @@ describe("Edit progress per provider", function()
     assert.same({}, updated)
     assert.matches("Stopped before updating: Two", messages[#messages])
   end)
+
+  it("reports a service's reason when a progress update fails", function()
+    engines.two.label = "Two"
+    engines.two.updateProgressValue = function(_, callback) callback(nil, "Wi-Fi is off") end
+    progress:show()
+    findButton("Set all linked services at once").callback()
+    spin.value = 50
+    spin.callback(spin)
+    assert.matches("Updated progress on: One", messages[#messages])
+    assert.matches("Two: Wi%-Fi is off", messages[#messages])
+  end)
 end)

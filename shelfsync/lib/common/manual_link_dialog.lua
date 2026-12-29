@@ -2,6 +2,7 @@ local _ = require("gettext")
 local T = require("ffi/util").template
 
 local InfoMessage = require("ui/widget/infomessage")
+local ConfirmBox = require("ui/widget/confirmbox")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 
@@ -228,6 +229,26 @@ function ManualLinkDialog:unlinkActiveProvider()
   self:selectProvider(provider.key)
 end
 
+function ManualLinkDialog:confirmUnlink()
+  local provider, engine, document = self:_activeProvider(), self:_activeEngine(), self.ui.document
+  if not provider or not engine or not document or document ~= self.document or not engine.settings:bookLinked() then
+    return
+  end
+  local dialog, book_id = self.dialog, engine.settings:getLinkedBookId()
+  local edition_id = engine.settings:getLinkedEditionId()
+  UIManager:show(ConfirmBox:new {
+    text = T(_("Unlink this book from %1? The book will remain on the service."), _(provider.label)),
+    ok_text = _("Unlink"),
+    ok_callback = function()
+      if self.dialog == dialog and self.ui.document == document and self.active_provider_key == provider.key
+          and tostring(engine.settings:getLinkedBookId()) == tostring(book_id)
+          and tostring(engine.settings:getLinkedEditionId()) == tostring(edition_id) then
+        self:unlinkActiveProvider()
+      end
+    end,
+  })
+end
+
 function ManualLinkDialog:show(provider_key, callback, close_callback)
   if not self.ui or not self.ui.document then
     UIManager:show(InfoMessage:new {
@@ -298,7 +319,7 @@ function ManualLinkDialog:show(provider_key, callback, close_callback)
           local provider = self:_activeProvider()
           local engine = self:_activeEngine()
           if engine and engine.settings:bookLinked() then
-            return T(_("Hold to unlink: %1"), engine.provider:getLinkedBookLabel())
+            return T(_("Unlink: %1"), engine.provider:getLinkedBookLabel())
           end
           return T(_("No saved book link for %1"), provider and _(provider.label) or "")
         end,
@@ -306,9 +327,9 @@ function ManualLinkDialog:show(provider_key, callback, close_callback)
           local engine = self:_activeEngine()
           return engine and engine.settings:bookLinked() or false
         end,
-        callback = function() end,
+        callback = function() self:confirmUnlink() end,
         hold_callback = function()
-          self:unlinkActiveProvider()
+          self:confirmUnlink()
         end,
       },
     },

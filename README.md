@@ -122,7 +122,7 @@ For a linked edition with a known page count, **Edit progress** also offers an e
 ### Linking a Book
 Before updates can be sent, link the open document to a book on each service you want to sync to.
 
-- Choose **Link or relink** on the dashboard and switch between service tabs to search and link each service. Hold the link row at the bottom to unlink the selected service. **Book options > Change edition** selects a different StoryGraph or Hardcover edition.
+- Choose **Link or relink** on the dashboard and switch between service tabs to search and link each service. Use **Unlink** at the bottom to remove the selected service's local link. **Book options > Change edition** selects a different StoryGraph or Hardcover edition.
 - Use **"Change edition"** to switch to a different edition (StoryGraph) or select a specific edition (Hardcover). Goodreads, Fable, Pagebound, and LibraryThing have no edition-switching concept, so they have no "Change edition" item — linking picks whichever book the search returns.
 - Audio editions are filtered out of the search results (StoryGraph, Hardcover).
 - If a book is not currently tracked, the plugin will set its status to Currently Reading.

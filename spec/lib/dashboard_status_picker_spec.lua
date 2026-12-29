@@ -83,6 +83,41 @@ describe("Dashboard Reading status picker", function()
     assert.is_table(findItem(menus[1].item_table, "Two — Currently Reading"))
   end)
 
+  it("shows a loading message during status checks and closes it afterward", function()
+    mocks.NetworkMgr._connected = true
+    local original_show, original_close = mocks.UIManager.show, mocks.UIManager.close
+    local loading, closed
+    mocks.UIManager.show = function(_, widget)
+      if widget.text == "Checking reading statuses…" then loading = widget end
+    end
+    mocks.UIManager.close = function(_, widget) if widget == loading then closed = true end end
+    dashboard.app.engines.one.provider.findUserBookFor = function()
+      assert.is_not_nil(loading)
+      assert.is_nil(closed)
+      return { status_id = STATUS.STATUS.READING }
+    end
+    dashboard:_showStatusPicker()
+    mocks.UIManager.show, mocks.UIManager.close = original_show, original_close
+    assert.is_true(closed)
+    assert.is_not_nil(menus[1])
+  end)
+
+  it("closes the loading message if the document changes during a check", function()
+    mocks.NetworkMgr._connected = true
+    local original_show, original_close = mocks.UIManager.show, mocks.UIManager.close
+    local loading, closed
+    mocks.UIManager.show = function(_, widget) if widget.text == "Checking reading statuses…" then loading = widget end end
+    mocks.UIManager.close = function(_, widget) if widget == loading then closed = true end end
+    dashboard.app.engines.one.provider.findUserBookFor = function()
+      dashboard.app.ui.document = { file = "/other.epub" }
+      return { status_id = STATUS.STATUS.READING }
+    end
+    dashboard:_showStatusPicker()
+    mocks.UIManager.show, mocks.UIManager.close = original_show, original_close
+    assert.is_true(closed)
+    assert.equals(0, #menus)
+  end)
+
   it("saves a newly discovered page count without replacing a known one", function()
     mocks.NetworkMgr._connected = true
     local engine, saved = dashboard.app.engines.one

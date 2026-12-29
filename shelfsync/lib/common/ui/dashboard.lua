@@ -161,11 +161,16 @@ function Dashboard:_showStatusPicker()
   local document = self.app.ui.document
   if not document then return end
   Trapper:wrap(function()
+    local loading
     if NetworkManager:isConnected() then
       for _index, provider in ipairs(PROVIDERS) do
         local engine = self.app.engines[provider.key]
-        if self.app.ui.document ~= document then return end
+        if self.app.ui.document ~= document then break end
         if engine:isActive() and engine.settings:bookLinked() then
+          if not loading then
+            loading = InfoMessage:new { text = _("Checking reading statuses…") }
+            UIManager:show(loading)
+          end
           local current = engine.settings:readBookSettings(document.file)
           local book = {}
           for key, value in pairs(current or {}) do book[key] = value end
@@ -178,7 +183,7 @@ function Dashboard:_showStatusPicker()
           else
             err = true
           end
-          if self.app.ui.document ~= document then return end
+          if self.app.ui.document ~= document then break end
           local linked = engine.settings:readBookSettings(document.file)
           if not err and linked and book and engine.state.book_status == previous
               and tostring(linked.book_id) == tostring(book.book_id)
@@ -193,6 +198,7 @@ function Dashboard:_showStatusPicker()
         end
       end
     end
+    if loading then UIManager:close(loading) end
     if self.app.ui.document == document then
       self:_openStatusPicker()
       self:_promptMissingStatuses(document)

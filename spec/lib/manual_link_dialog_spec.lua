@@ -49,6 +49,7 @@ local function makeEngine(key)
     settings = {
       bookLinked = function() return state.linked end,
       getLinkedBookId = function() return state.linked_book_id end,
+      getLinkedEditionId = function() return state.linked_edition_id end,
       providerEnabled = function() return true end,
       updateBookSetting = function(_, file, change)
         table.insert(state.linked_books, { file = file, change = change })
@@ -148,7 +149,10 @@ describe("ManualLinkDialog provider tabs", function()
     assert.equals(selected_book, changed[#changed].book)
     assert.equals("goodreads-manual", widget.active_item.book_id)
 
-    widget.footer_items[1].hold_callback()
+    widget.footer_items[1].callback()
+    assert.is_true(states.goodreads.linked)
+    assert.matches("Unlink", shown[#shown].text)
+    shown[#shown].ok_callback()
     assert.same({
       file = "/books/test.epub",
       change = { _delete = LINK_FIELDS.goodreads },
@@ -188,8 +192,25 @@ describe("ManualLinkDialog provider tabs", function()
     widget.select_book_cb({ book_id = "lt-1", title = "Book" })
     assert.equals("lt-1", states.librarything.linked_book_id)
     widget.footer_items[1].hold_callback()
+    shown[#shown].ok_callback()
     assert.same(LINK_FIELDS.librarything, states.librarything.linked_books[#states.librarything.linked_books].change._delete)
     assert.is_false(states.storygraph.linked)
+  end)
+
+  it("does not unlink a replacement after confirmation is shown", function()
+    local engines, states = makeEngines()
+    states.storygraph.linked, states.storygraph.linked_book_id = true, "original"
+    local dialog = ManualLinkDialog:new {
+      providers = providers, engines = engines, ui = { document = { file = "/book.epub" } },
+    }
+    dialog:show("storygraph")
+    local footer = shown[1].footer_items[1]
+    assert.matches("Unlink", footer.text_func())
+    footer.callback()
+    states.storygraph.linked_book_id = "replacement"
+    shown[#shown].ok_callback()
+    assert.is_true(states.storygraph.linked)
+    assert.equals("replacement", states.storygraph.linked_book_id)
   end)
 
   it("does not link a selection after the open document changes", function()
