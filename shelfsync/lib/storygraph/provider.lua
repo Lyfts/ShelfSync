@@ -132,7 +132,7 @@ function StoryGraph:pushProgress(current_read, value, update_type, filename)
 
   local result = self.api:updatePage(current_read.id, value, current_read.started_at, update_type)
   if not result then
-    return nil
+    return nil, self.api:lastFailureReason()
   end
 
   if (tonumber(result.percent_finished) or 0) >= 100 and result.status_id == STORYGRAPH.STATUS.READING then
