@@ -580,6 +580,8 @@ describe("Dashboard Reading status picker", function()
     dashboard:_promptMissingStatuses(dashboard.app.ui.document)
     mocks.UIManager:_runUntilIdle()
     assert.equals("notice-warning", shown[#shown].icon)
+    assert.is_nil(shown[#shown].timeout)
+    assert.matches("Marked as Currently Reading on: two", shown[#shown].text)
     assert.matches("one %(timeout%)", shown[#shown].text)
 
     mocks.UIManager.show = original_show

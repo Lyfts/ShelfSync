@@ -111,7 +111,7 @@ function SyncEngine:onStopTrack()
   })
 end
 
-function SyncEngine:onPullPosition()
+function SyncEngine:onPullPosition(on_jump)
   if not self:isActive() then return end
   if not self.ui.document or not self.settings:bookLinked() then return end
 
@@ -161,6 +161,7 @@ function SyncEngine:onPullPosition()
         self.ui:handleEvent(Event:new("GotoPage", target_page))
         self.state.book_status = status
         self.state.locally_finished_book_id = nil
+        if on_jump then on_jump() end
       end,
     })
   end)
@@ -1119,28 +1120,28 @@ function SyncEngine:updateProgressValue(callback, value, update_type, confirmed_
   -- The editor can open before the remote status has loaded. Sending without
   -- one fails for providers that need an active reading session, so fetch it
   -- here rather than blocking the editor on a serial status lookup at open.
-  self.wifi:whenConnected(function(connection_error)
-    if connection_error then
-      if callback then callback(nil, connection_error) end
+  self.cache:serializeUpdate(function(wifi_error)
+    if wifi_error then
+      if callback then callback(nil, wifi_error) end
       return
     end
-    self.wifi:withWifi(function(_wifi_enabled, wifi_error)
-      if wifi_error then
-        if callback then callback(nil, wifi_error) end
+    if self.ui.document ~= document or expected_book and not sameBook() then
+      if callback then callback(nil, _("Book changed before the update was sent")) end
+      return
+    end
+    if not (self.state.book_status and self.state.book_status.status_id) then
+      local ok, refresh_error = pcall(self.cache.cacheUserBook, self.cache)
+      if not ok or refresh_error then
+        if callback then callback(nil, _("Could not fetch book information from " .. self.label)) end
         return
       end
       if self.ui.document ~= document or expected_book and not sameBook() then
         if callback then callback(nil, _("Book changed before the update was sent")) end
         return
       end
-      local ok, refresh_error = pcall(self.cache.cacheUserBook, self.cache)
-      if not ok or refresh_error then
-        if callback then callback(nil, _("Could not fetch book information from " .. self.label)) end
-      else
-        send()
-      end
-    end, true)
-  end)
+    end
+    send()
+  end, true)
 end
 
 function SyncEngine:updateProgressAtLocalPage(callback, local_page)

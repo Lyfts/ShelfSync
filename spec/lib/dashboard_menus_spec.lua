@@ -311,4 +311,64 @@ describe("Dashboard provider-specific menus", function()
     assert.is_nil(remove_items[1].help_text)
     assert.matches("stays in your library", remove_items[3].help_text)
   end)
+
+  it("closes the dashboard menu on Jump accept without reopening it, and keeps it open on cancel", function()
+    local SyncEngine = require("shelfsync/lib/common/sync_engine")
+    local original_show, original_close = UIManager.show, UIManager.close
+    local confirm_box, closed, jumped_to, dashboard_shown = nil, {}, nil, 0
+    UIManager.show = function(_, widget)
+      if widget.ok_callback then confirm_box = widget end
+    end
+    UIManager.close = function(_, widget) table.insert(closed, widget) end
+
+    app.ui = {
+      document = { getPageCount = function() return 200 end },
+      handleEvent = function(_, event)
+        if event.name == "GotoPage" then jumped_to = event.args end
+      end,
+    }
+    local event_mod = package.loaded["ui/event"]
+    local real_event_new = event_mod.new
+    event_mod.new = function(_, name, arg) return { name = name, args = arg } end
+
+    local engine = SyncEngine:new {
+      label = "StoryGraph",
+      ui = app.ui,
+      settings = {
+        bookLinked = function() return true end,
+        getLinkedBookId = function() return "sg-1" end,
+        syncEnabled = function() return true end,
+      },
+      api = { findUserBook = function() return { status_id = "reading" } end },
+      user = { getId = function() return "u1" end },
+      wifi = { withWifi = function(_, fn) fn(true, nil) end },
+      provider = { getRemotePercent = function() return 50 end },
+      state = {},
+    }
+    function engine:isActive() return true end
+    app.engines.storygraph = engine
+
+    local menu = { _shelfsync_open = true }
+    app.dashboard = { menu_dialog = menu, show = function() dashboard_shown = dashboard_shown + 1 end }
+
+    local positions = ProviderMenus.bookOptions(app)[3].sub_item_table
+    positions[1].callback(menu)
+    assert.is_not_nil(confirm_box)
+
+    -- Cancel leaves menu open (no ok_callback invoked).
+    assert.is_true(menu._shelfsync_open)
+    assert.same({}, closed)
+    assert.equals(menu, app.dashboard.menu_dialog)
+
+    -- Accept jumps, closes the menu directly, and does not reopen dashboard.
+    confirm_box.ok_callback()
+    UIManager.show, UIManager.close = original_show, original_close
+    event_mod.new = real_event_new
+
+    assert.equals(100, jumped_to)
+    assert.is_false(menu._shelfsync_open)
+    assert.same({ menu }, closed)
+    assert.is_nil(app.dashboard.menu_dialog)
+    assert.equals(0, dashboard_shown)
+  end)
 end)

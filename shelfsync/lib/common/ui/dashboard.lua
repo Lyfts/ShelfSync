@@ -371,18 +371,22 @@ function Dashboard:_promptMissingStatuses(document)
       local function updateNext(index)
         local target = targets[index]
         if not target then
+          local messages = {}
+          if #marked > 0 then
+            table.insert(messages, _("Marked as Currently Reading on: ") .. table.concat(marked, ", "))
+          end
+          if #found > 0 then
+            table.insert(messages, _("Already has a status on: ") .. table.concat(found, ", "))
+          end
           if #failed > 0 then
-            UIManager:show(InfoMessage:new { text = _("Could not check reading status on: ") .. table.concat(failed, ", "),
-              icon = "notice-warning" })
-          elseif #marked > 0 or #found > 0 then
-            local messages = {}
-            if #marked > 0 then
-              table.insert(messages, _("Marked as Currently Reading on: ") .. table.concat(marked, ", "))
-            end
-            if #found > 0 then
-              table.insert(messages, _("Already has a status on: ") .. table.concat(found, ", "))
-            end
-            UIManager:show(InfoMessage:new { text = table.concat(messages, "\n"), timeout = 3 })
+            table.insert(messages, _("Could not check reading status on: ") .. table.concat(failed, ", "))
+          end
+          if #messages > 0 then
+            UIManager:show(InfoMessage:new {
+              text = table.concat(messages, "\n"),
+              icon = #failed > 0 and "notice-warning" or nil,
+              timeout = #failed == 0 and 3 or nil,
+            })
           end
           return
         end

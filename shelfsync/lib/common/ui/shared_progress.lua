@@ -90,14 +90,19 @@ local function updateProgressAcrossProviders(self, document, chosen_value, targe
   for _target_index, target in ipairs(targets) do
     table.insert(confirmation_lines, T(_("%1: %2"),
       _(target.provider.label), target.preview_label))
-    if not (target.engine.state.book_status or {}).status_id then
+    local status = target.engine.state.book_status
+    local status_known = status and status.status_id ~= nil
+    local progress_unknown = not status_known
+      or (target.engine.provider.isRemoteProgressUnknown
+        and target.engine.provider:isRemoteProgressUnknown(status, target.update_type, document.file))
+    if progress_unknown then
       table.insert(unknown, target)
     end
     local remote_progress = tonumber(target.engine.provider:getRemoteProgress(
-      target.engine.state.book_status, target.update_type
+      status, target.update_type, document.file
     ))
-    if (target.engine.state.book_status or {}).status_id then target.confirmed_remote = remote_progress end
-    if remote_progress and target.value < remote_progress then
+    if not progress_unknown then target.confirmed_remote = remote_progress end
+    if not progress_unknown and remote_progress and target.value < remote_progress then
       table.insert(moves_backwards, target)
     end
   end
@@ -236,7 +241,7 @@ local function pickProgress(self, entries, unchanged, mode)
     and math.floor(current_page * 100 / total_pages + 0.5) or current_page
   local edition_pages = by_edition and tonumber(entries[1].engine.settings:pages())
   if by_edition then
-    initial = entries[1].engine.provider:getRemoteProgress(entries[1].engine.state.book_status, "pages") or 0
+    initial = entries[1].engine.provider:getRemoteProgress(entries[1].engine.state.book_status, "pages", document.file) or 0
   end
   local spinner = SpinWidget:new {
     value = initial,
@@ -414,25 +419,22 @@ function Progress:show(mode)
   local function updateModeUI(next_mode)
     current_mode = next_mode
     local title = dialogTitle(current_mode)
-    dialog.title = title
-    local title_widget = dialog.title_widget or dialog._title_widget
-    if title_widget then
-      if title_widget.setText then
-        title_widget:setText(title)
-      elseif title_widget.setTitle then
-        title_widget:setTitle(title)
-      end
-    end
     mode_pages_item.text = modeText(_("All: pages"), current_mode == "pages")
     mode_percentage_item.text = modeText(_("All: percentage"), current_mode == "percentage")
-    if dialog.getButtonById then
-      local pages_btn = dialog:getButtonById("mode_pages")
-      if pages_btn and pages_btn.setText then
-        pages_btn:setText(mode_pages_item.text, pages_btn.width)
-      end
-      local pct_btn = dialog:getButtonById("mode_percentage")
-      if pct_btn and pct_btn.setText then
-        pct_btn:setText(mode_percentage_item.text, pct_btn.width)
+    if dialog.setTitle then
+      dialog:setTitle(title)
+      applyMultilineButtons(dialog, dialog.buttons)
+    else
+      dialog.title = title
+      if dialog.getButtonById then
+        local pages_btn = dialog:getButtonById("mode_pages")
+        if pages_btn and pages_btn.setText then
+          pages_btn:setText(mode_pages_item.text, pages_btn.width)
+        end
+        local pct_btn = dialog:getButtonById("mode_percentage")
+        if pct_btn and pct_btn.setText then
+          pct_btn:setText(mode_percentage_item.text, pct_btn.width)
+        end
       end
     end
     if UIManager.setDirty then UIManager:setDirty(dialog, "ui") end

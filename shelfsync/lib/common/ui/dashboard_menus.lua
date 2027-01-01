@@ -1,5 +1,4 @@
 local _ = require("gettext")
-local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local NetworkManager = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
@@ -118,7 +117,17 @@ function Menus.bookOptions(app)
       table.insert(positions, {
         text = _(provider.label), enabled_func = available,
         unavailable_reason_func = function() return unavailableReason(engine) end,
-        callback = function() UIManager:broadcastEvent(Event:new(provider.prefix .. "PullPosition")) end,
+        callback = function(menu)
+          engine:onPullPosition(function()
+            if menu and menu._shelfsync_open ~= false then
+              menu._shelfsync_open = false
+              UIManager:close(menu)
+              if app.dashboard and app.dashboard.menu_dialog == menu then
+                app.dashboard.menu_dialog = nil
+              end
+            end
+          end)
+        end,
       })
     end
     if provider.key == "storygraph" or provider.key == "hardcover" then

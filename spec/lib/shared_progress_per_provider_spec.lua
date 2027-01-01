@@ -17,6 +17,9 @@ local ICON = require("shelfsync/lib/common/constants/icons")
 
 local real_show = UIManager.show
 local real_set_dirty = UIManager.setDirty
+local real_blitbuffer = package.loaded["ffi/blitbuffer"]
+local real_font = package.loaded["ui/font"]
+local real_textbox = package.loaded["ui/widget/textboxwidget"]
 local spin, dialog, confirm_text, updated, sent, messages, dialog_creations, show_calls, dirty_calls
 package.loaded["ui/widget/spinwidget"] = {
   new = function(_, options) spin = options; return options end,
@@ -26,21 +29,28 @@ package.loaded["ui/widget/buttondialog"] = {
     dialog_creations = (dialog_creations or 0) + 1
     dialog = options
     local controls = {}
-    for _, row in ipairs(options.buttons or {}) do
-      for _, item in ipairs(row) do
-        if item.id then
-          controls[item.id] = {
-            text = item.text,
-            width = 200,
-            setText = function(self, text) self.text = text end,
-          }
+    local function buildControls()
+      controls = {}
+      for _, row in ipairs(options.buttons or {}) do
+        for _, item in ipairs(row) do
+          if item.id then
+            controls[item.id] = {
+              text = item.text,
+              width = 200,
+              label_container = item.multiline and { dimen = { w = 180, h = 58 } } or nil,
+              setText = function(self, text) self.text = text end,
+            }
+          end
         end
       end
     end
-    options.title_widget = {
-      text = options.title,
-      setText = function(self, text) self.text = text end,
-    }
+    buildControls()
+    options.set_title_calls = 0
+    options.setTitle = function(self, title)
+      self.title = title
+      self.set_title_calls = self.set_title_calls + 1
+      buildControls()
+    end
     options.getButtonById = function(_, id) return controls[id] end
     options.onClose = function(self)
       if self then self.closed = true else options.closed = true end
@@ -86,6 +96,9 @@ describe("Edit progress per provider", function()
   local progress, engines
 
   before_each(function()
+    package.loaded["ffi/blitbuffer"] = { COLOR_BLACK = 0, COLOR_DARK_GRAY = 1 }
+    package.loaded["ui/font"] = { getFace = function() return {} end }
+    package.loaded["ui/widget/textboxwidget"] = { new = function(_, o) return o end }
     spin, dialog, confirm_text, updated, sent, messages = nil, nil, nil, {}, {}, {}
     dialog_creations, show_calls, dirty_calls = 0, 0, 0
     UIManager.show = function(_, widget)
@@ -115,6 +128,9 @@ describe("Edit progress per provider", function()
   after_each(function()
     UIManager.show = real_show
     UIManager.setDirty = real_set_dirty
+    package.loaded["ffi/blitbuffer"] = real_blitbuffer
+    package.loaded["ui/font"] = real_font
+    package.loaded["ui/widget/textboxwidget"] = real_textbox
   end)
 
   local function findButton(text)
@@ -149,8 +165,9 @@ describe("Edit progress per provider", function()
     local opened_dialog = dialog
     assert.equals(1, dialog_creations)
     assert.equals(1, show_calls)
+    assert.equals(0, opened_dialog.set_title_calls)
     assert.equals("Edit progress — Pages", opened_dialog.title)
-    assert.equals("Edit progress — Pages", opened_dialog.title_widget.text)
+    assert.equals("One\n42%", opened_dialog:getButtonById("provider_one").label_widget.text)
     assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", findButton("All: pages").text)
     assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: percentage", findButton("All: percentage").text)
     assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", opened_dialog:getButtonById("mode_pages").text)
@@ -163,8 +180,9 @@ describe("Edit progress per provider", function()
     assert.equals(1, show_calls)
     assert.is_nil(opened_dialog.closed)
     assert.equals(1, dirty_calls)
+    assert.equals(1, opened_dialog.set_title_calls)
     assert.equals("Edit progress — Percentage", opened_dialog.title)
-    assert.equals("Edit progress — Percentage", opened_dialog.title_widget.text)
+    assert.equals("One\n42%", opened_dialog:getButtonById("provider_one").label_widget.text)
     assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: pages", findButton("All: pages").text)
     assert.equals(ICON.CHECKBOX_CHECKED .. "  All: percentage", findButton("All: percentage").text)
     assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: pages", opened_dialog:getButtonById("mode_pages").text)
@@ -177,8 +195,9 @@ describe("Edit progress per provider", function()
     assert.equals(1, show_calls)
     assert.is_nil(opened_dialog.closed)
     assert.equals(2, dirty_calls)
+    assert.equals(2, opened_dialog.set_title_calls)
     assert.equals("Edit progress — Pages", opened_dialog.title)
-    assert.equals("Edit progress — Pages", opened_dialog.title_widget.text)
+    assert.equals("One\n42%", opened_dialog:getButtonById("provider_one").label_widget.text)
     assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", findButton("All: pages").text)
     assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: percentage", findButton("All: percentage").text)
     assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", opened_dialog:getButtonById("mode_pages").text)
@@ -373,5 +392,58 @@ describe("Edit progress per provider", function()
     spin.callback(spin)
     assert.matches("Updated progress on: One", messages[#messages])
     assert.matches("Two: Wi%-Fi is off", messages[#messages])
+  end)
+
+  it("warns when moving backward on a percent-tracked Pagebound edition-page target", function()
+    local Pagebound = require("shelfsync/lib/pagebound/provider")
+    local forced
+    local pagebound_settings = {
+      bookLinked = function() return true end,
+      debugWarn = function() end,
+      readBookSettings = function() return { book_id = "pb-book", edition_id = "pb-ed" } end,
+      pages = function() return 200 end,
+    }
+    local pagebound = setmetatable({ settings = pagebound_settings }, { __index = Pagebound })
+    assert.equals(160, pagebound:getRemoteProgress({ progress_method = "percent", progress = 80, total_page_count = 200 }, "pages"))
+    assert.equals(42, pagebound:getRemoteProgress({ progress_method = "percent", progress = 80, current_page = 42, total_page_count = 200 }, "pages"))
+
+    engines.one.provider = pagebound
+    engines.one.settings = pagebound_settings
+    engines.one.state.book_status = { status_id = "reading", progress_method = "percent", progress = 80, total_page_count = 200 }
+    engines.one.dialog_manager.confirm = function(_, options) forced = options.text end
+    progress.providers[1].label = "Pagebound"
+
+    progress:show()
+    findButton("Pagebound\n").callback()
+    findButton("Edition page").callback()
+    spin.value = 50
+    spin.callback(spin)
+
+    assert.matches("This moves progress backward on: Pagebound", forced)
+    assert.same({}, updated)
+  end)
+
+  it("forces confirmation when Fable Reading status lacks usable progress and allows confirmed writes", function()
+    local Fable = require("shelfsync/lib/fable/provider")
+    local forced_options
+    local fable = setmetatable({ settings = engines.one.settings }, { __index = Fable })
+    engines.one.provider = fable
+    engines.one.state.book_status = { status_id = "reading" }
+    engines.one.dialog_manager.confirm = function(_, options) forced_options = options end
+    progress.providers[1].label = "Fable"
+
+    progress:show()
+    findButton("Fable\n").callback()
+    findButton("Percentage").callback()
+    spin.value = 10
+    spin.callback(spin)
+
+    assert.is_not_nil(forced_options)
+    assert.matches("Current progress is unknown", forced_options.text)
+    assert.same({}, updated)
+
+    forced_options.ok_callback()
+    assert.same({ engines.one }, updated)
+    assert.same({ { value = 10, update_type = "percentage" } }, sent)
   end)
 end)

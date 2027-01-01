@@ -48,16 +48,19 @@ describe("Shared manual progress", function()
 
   it("refreshes an unknown remote status before sending a manual update", function()
     engine.state.book_status = {}
-    local refreshes = 0
-    engine.cache = { cacheUserBook = function()
-      refreshes = refreshes + 1
-      engine.state.book_status = { status_id = "reading" }
-    end }
-    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) fn(false, nil) end }
+    local refreshes, interactive_arg = 0
+    engine.cache = {
+      serializeUpdate = function(_, fn, interactive) interactive_arg = interactive; fn(nil) end,
+      cacheUserBook = function()
+        refreshes = refreshes + 1
+        engine.state.book_status = { status_id = "reading" }
+      end,
+    }
 
     local result
     engine:updateProgressAtLocalPage(function(ok) result = ok end, 50)
 
+    assert.is_true(interactive_arg)
     assert.equals(1, refreshes)
     assert.is_true(result)
     assert.equals(100, sent.value)
@@ -65,8 +68,10 @@ describe("Shared manual progress", function()
 
   it("reports a failed status refresh instead of sending blind", function()
     engine.state.book_status = {}
-    engine.cache = { cacheUserBook = function() return "offline" end }
-    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) fn(false, nil) end }
+    engine.cache = {
+      serializeUpdate = function(_, fn) fn(nil) end,
+      cacheUserBook = function() return "offline" end,
+    }
 
     local result, reason
     engine:updateProgressAtLocalPage(function(ok, err) result, reason = ok, err end, 50)
@@ -79,11 +84,13 @@ describe("Shared manual progress", function()
   it("stops before refreshing if the document changes during the wifi wait", function()
     engine.state.book_status = {}
     local resume, refreshed, reason
-    engine.cache = { cacheUserBook = function() refreshed = true end }
-    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) resume = fn end }
+    engine.cache = {
+      serializeUpdate = function(_, fn) resume = fn end,
+      cacheUserBook = function() refreshed = true end,
+    }
     engine:updateProgressAtLocalPage(function(_, err) reason = err end, 50)
     engine.ui.document = { file = "/books/other.epub" }
-    resume(true)
+    resume(nil)
     assert.is_nil(refreshed)
     assert.is_nil(sent)
     assert.matches("Book changed", reason)
@@ -91,10 +98,13 @@ describe("Shared manual progress", function()
 
   it("requests connectivity before refreshing an unknown status", function()
     engine.state.book_status = {}
-    local reason, refreshed
-    engine.wifi = { whenConnected = function(_, fn) fn("offline") end }
-    engine.cache = { cacheUserBook = function() refreshed = true end }
+    local reason, refreshed, interactive_arg
+    engine.cache = {
+      serializeUpdate = function(_, fn, interactive) interactive_arg = interactive; fn("offline") end,
+      cacheUserBook = function() refreshed = true end,
+    }
     engine:updateProgressValue(function(_, err) reason = err end, 10, "percentage")
+    assert.is_true(interactive_arg)
     assert.equals("offline", reason)
     assert.is_nil(refreshed)
     assert.is_nil(sent)
@@ -104,14 +114,51 @@ describe("Shared manual progress", function()
     engine.state.book_status = {}
     local book_id, resume, reason, refreshed = "original"
     engine.settings.readBookSettings = function() return { book_id = book_id, edition_id = 1 } end
-    engine.wifi = { whenConnected = function(_, fn) fn() end, withWifi = function(_, fn) resume = fn end }
-    engine.cache = { cacheUserBook = function() refreshed = true end }
+    engine.cache = {
+      serializeUpdate = function(_, fn) resume = fn end,
+      cacheUserBook = function() refreshed = true end,
+    }
     engine:updateProgressValue(function(_, err) reason = err end, 10, "percentage", nil,
       { book_id = "original", edition_id = 1 })
     book_id = "replacement"
-    resume(true)
+    resume(nil)
     assert.matches("Book changed", reason)
     assert.is_nil(refreshed)
     assert.is_nil(sent)
+  end)
+
+  it("serializes unknown-status refresh behind active writes and keeps the newer status", function()
+    local Cache = require("shelfsync/lib/common/cache")
+    engine.state.book_status = {}
+    local release_first, refreshed, result
+    engine.settings.sidecar_key = "shared_progress_serialize_test"
+    engine.wifi = {
+      whenConnected = function(_, fn) fn(nil) end,
+      withWifi = function(_, fn) release_first = fn end,
+    }
+    local cache = Cache:new { settings = engine.settings, wifi = engine.wifi, state = engine.state }
+    cache.cacheUserBook = function()
+      refreshed = true
+      engine.state.book_status = { status_id = "reading" }
+    end
+    engine.cache = cache
+
+    local first_done = false
+    cache:serializeUpdate(function()
+      first_done = true
+      engine.state.book_status = { status_id = "finished" }
+    end)
+
+    engine:updateProgressValue(function(ok) result = ok end, 10, "percentage")
+    assert.is_false(first_done)
+    assert.is_nil(refreshed)
+    assert.is_nil(sent)
+
+    release_first(true, nil)
+    assert.is_true(first_done)
+    assert.is_nil(refreshed)
+    assert.is_true(result)
+    assert.equals("finished", engine.state.book_status.status_id)
+    assert.equals(10, sent.value)
   end)
 end)

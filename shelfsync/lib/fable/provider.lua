@@ -143,6 +143,10 @@ function Fable:getRemoteProgress(status, update_type, filename)
   return self:_remoteProgress(status, update_type, filename) or 0
 end
 
+function Fable:isRemoteProgressUnknown(status, update_type, filename)
+  return self:_remoteProgress(status, update_type, filename) == nil
+end
+
 function Fable:getRemotePercent(status)
   local progress = status and status.reading_progress
   if not progress then return nil end

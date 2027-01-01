@@ -78,7 +78,17 @@ end
 -- page count is used if Pagebound has none, defaults to the open document.
 function Pagebound:getRemoteProgress(status, update_type, filename)
   if update_type == "pages" then
-    return tonumber(status and status.current_page) or 0
+    local page = tonumber(status and status.current_page)
+    if page then return page end
+    local percent = tonumber(status and status.progress)
+    local total = tonumber(status and (status.total_page_count or status.page_count))
+    if not total or total <= 0 then
+      total = tonumber(self.settings:pages(filename))
+    end
+    if percent and total and total > 0 then
+      return math.ceil(percent * total / 100)
+    end
+    return 0
   end
 
   local method = status and status.progress_method
