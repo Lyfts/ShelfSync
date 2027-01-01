@@ -122,6 +122,25 @@ local function hasUsefulAuthor(tokens)
   return #tokens > 0 and tokens[1] ~= "unknown"
 end
 
+local function stripSeriesSuffix(title)
+  if type(title) ~= "string" then
+    return title
+  end
+  -- Only strip trailing parentheticals containing a series number (e.g.
+  -- "(The Rose Bargain, #2)") so non-series qualifiers like "(Summary)"
+  -- or "(Box Set)" are preserved.
+  local stripped = title:gsub("%s*%([^()]*#%d+[^()]*%)%s*$", "")
+  if stripped ~= "" then
+    return stripped
+  end
+  return title
+end
+
+local function hasRealCover(candidate)
+  local url = candidate and candidate.cached_image and candidate.cached_image.url
+  return type(url) == "string" and url ~= "" and url:lower():find("nophoto", 1, true) == nil
+end
+
 local function appendAuthorNames(value, names)
   if type(value) == "string" then
     if value ~= "" then table.insert(names, value) end
@@ -169,20 +188,59 @@ local function getCandidateAuthors(book)
   return tokens
 end
 
-local function titleAuthorMatchScore(props, candidate)
-  local title_score = tokenSequenceSimilarity(
-    matchTokens(props.title, true),
-    matchTokens(candidate.title, true)
-  )
-  if title_score < MIN_TITLE_SIMILARITY then
-    return nil
+local function isBetterAutolinkCandidate(candidate, score, best_match, best_score)
+  if not best_score or score > best_score + 1e-9 then
+    return true
+  end
+  if math.abs(score - best_score) > 1e-9 then
+    return false
   end
 
+  local candidate_has_author = getCandidateAuthors(candidate) ~= nil
+  local best_has_author = getCandidateAuthors(best_match) ~= nil
+  if candidate_has_author ~= best_has_author then
+    return candidate_has_author
+  end
+
+  local candidate_has_cover = hasRealCover(candidate)
+  local best_has_cover = hasRealCover(best_match)
+  if candidate_has_cover ~= best_has_cover then
+    return candidate_has_cover
+  end
+
+  local candidate_users = tonumber(candidate.users_count) or 0
+  local best_users = tonumber(best_match.users_count) or 0
+  if candidate_users ~= best_users then
+    return candidate_users > best_users
+  end
+
+  return false
+end
+
+local function titleAuthorMatchScore(props, candidate)
   local local_authors = matchTokens(props.authors)
   local provider_authors = getCandidateAuthors(candidate)
   local has_local_authors = hasUsefulAuthor(local_authors)
 
-  if has_local_authors and provider_authors then
+  local raw_title_score = tokenSequenceSimilarity(
+    matchTokens(props.title, true),
+    matchTokens(candidate.title, true)
+  )
+  local bare_candidate_title = (type(candidate.bare_title) == "string" and candidate.bare_title ~= "")
+    and candidate.bare_title or stripSeriesSuffix(candidate.title)
+  local bare_title_score = tokenSequenceSimilarity(
+    matchTokens(stripSeriesSuffix(props.title), true),
+    matchTokens(bare_candidate_title, true)
+  )
+
+  if has_local_authors then
+    if not provider_authors then
+      return nil
+    end
+    local title_score = math.max(raw_title_score, bare_title_score)
+    if title_score < MIN_TITLE_SIMILARITY then
+      return nil
+    end
     local author_score = tokenSetSimilarity(local_authors, provider_authors)
     if author_score < MIN_AUTHOR_SIMILARITY then
       return nil
@@ -190,6 +248,7 @@ local function titleAuthorMatchScore(props, candidate)
     return title_score * 0.75 + author_score * 0.25
   end
 
+  local title_score = provider_authors and math.max(raw_title_score, bare_title_score) or raw_title_score
   if title_score < MIN_TITLE_SIMILARITY_WITHOUT_AUTHOR then
     return nil
   end
@@ -395,7 +454,7 @@ function BaseProvider:linkBookByTitle()
   local best_match, best_score
   for _, result in ipairs(results or {}) do
     local score = titleAuthorMatchScore(props, result)
-    if score and (not best_score or score > best_score) then
+    if score and isBetterAutolinkCandidate(result, score, best_match, best_score) then
       best_match, best_score = result, score
     end
   end

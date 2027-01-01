@@ -15,6 +15,7 @@
 - (feat) **Inline QR code for Hardcover sign-in**: Signing in with Hardcover (OAuth) now shows the QR code directly alongside the link and verification code in one dialog.
 - (feat) **Half-star rating display**: **Write a review** now renders half-star icons accurately for half-star ratings.
 - (fix) StoryGraph: identify requests as ShelfSync instead of impersonating a browser, avoiding Cloudflare challenges that blocked searching, linking, and syncing.
+- (fix) Goodreads: improve book search and auto-linking so real editions appear first and aren't matched to "Unknown Author" entries.
 
 ## 1.9.1
 - (fix) Include the device's time zone when checking Fable reading progress, fixing rejected requests.

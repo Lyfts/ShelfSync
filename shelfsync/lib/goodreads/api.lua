@@ -1282,14 +1282,135 @@ function GoodreadsApi:me()
   return { id = self.last_user_id or "goodreads_user" }
 end
 
-function GoodreadsApi:findBooks(title, author, _userId)
-  local query = title
-  if author and author ~= "" then query = query .. " " .. author end
-  local search_url = base_url .. "/search?q=" .. urlencode(query)
-  local code, html, resp_headers = self:request(search_url, "GET")
+local function is_placeholder_cover(url)
+  return type(url) ~= "string" or url == "" or url:lower():find("nophoto", 1, true) ~= nil
+end
 
+local function has_known_author(author_text)
+  if type(author_text) ~= "string" then return false end
+  local normalized = author_text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  return normalized ~= ""
+    and normalized ~= "unknown"
+    and normalized ~= "unknown author"
+    and normalized ~= "not a book"
+end
+
+local function rank_goodreads_results(results)
+  local wrapped = {}
+  for i, book in ipairs(results) do
+    local author_name = _t.dig(book, "contributions", 1, "author", "name")
+    local cover_url = _t.dig(book, "cached_image", "url")
+    local tier = (has_known_author(author_name) and 4 or 0)
+      + (not is_placeholder_cover(cover_url) and 2 or 0)
+      + ((tonumber(book.users_count) or 0) > 0 and 1 or 0)
+    wrapped[i] = { book = book, index = i, tier = tier }
+  end
+  table.sort(wrapped, function(a, b)
+    if a.tier ~= b.tier then
+      return a.tier > b.tier
+    end
+    return a.index < b.index
+  end)
+  local ranked = {}
+  for i, entry in ipairs(wrapped) do
+    ranked[i] = entry.book
+  end
+  return ranked
+end
+
+local function parse_autocomplete_results(body)
+  local ok, items = pcall(json.decode, body)
+  if not ok or type(items) ~= "table" then
+    return {}
+  end
+
+  local results = {}
+  local seen = {}
+  for _, item in ipairs(items) do
+    if type(item) == "table" then
+      local book_id
+      if type(item.bookId) == "string" or type(item.bookId) == "number" then
+        local id_str = tostring(item.bookId)
+        if id_str ~= "" then book_id = id_str end
+      end
+      if not book_id and type(item.bookUrl) == "string" then
+        book_id = item.bookUrl:match("/book/show/(%d+)")
+      end
+
+      local raw_title = (type(item.title) == "string" and item.title ~= "" and item.title)
+        or (type(item.bookTitleBare) == "string" and item.bookTitleBare ~= "" and item.bookTitleBare)
+
+      if book_id and raw_title and not seen[book_id] then
+        seen[book_id] = true
+        local title_text = decode_entities(raw_title)
+        local bare_title = (type(item.bookTitleBare) == "string" and item.bookTitleBare ~= "")
+          and decode_entities(item.bookTitleBare) or nil
+        local author_text = (type(item.author) == "table" and type(item.author.name) == "string" and item.author.name ~= "")
+          and decode_entities(item.author.name) or "Unknown Author"
+        local cover_url = (type(item.imageUrl) == "string" and item.imageUrl ~= "") and item.imageUrl or nil
+        local num_pages = tonumber(item.numPages)
+        if not (num_pages and num_pages > 0) then num_pages = nil end
+        local ratings_count = tonumber(item.ratingsCount)
+        if not (ratings_count and ratings_count > 0) then ratings_count = nil end
+
+        table.insert(results, {
+          book_id = book_id,
+          title = title_text,
+          bare_title = bare_title,
+          contributions = { { author = { name = author_text } } },
+          cached_image = { url = cover_url },
+          book_series = {},
+          description = "",
+          pages = num_pages,
+          page_count = num_pages,
+          users_count = ratings_count,
+        })
+      end
+    end
+  end
+
+  return rank_goodreads_results(results)
+end
+
+local function search_autocomplete(self, query)
+  local url = base_url .. "/book/auto_complete?format=json&q=" .. urlencode(query)
+  local autocomplete_headers = {
+    ["Accept"] = "application/json, text/javascript, */*; q=0.01",
+    ["X-Requested-With"] = "XMLHttpRequest",
+    ["Sec-Fetch-Site"] = "same-origin",
+    ["Sec-Fetch-Mode"] = "cors",
+    ["Sec-Fetch-Dest"] = "empty",
+  }
+  local code, body, resp_headers, request_error = self:request(url, "GET", nil, autocomplete_headers)
+
+  if request_error == "Unauthorized" then
+    return nil, "Unauthorized", true
+  end
+  if code == 202 or (resp_headers and resp_headers["x-amzn-waf-action"]) then
+    return nil, "Search blocked by Goodreads bot-challenge (WAF) -- try a fresh session cookie", true
+  end
+  if not code then
+    return nil, "Search failed with code unknown", true
+  end
+  if code == 200 and type(body) == "string" then
+    return parse_autocomplete_results(body), nil, false
+  end
+
+  if self.settings then
+    self.settings:debugLog("Goodreads: auto_complete returned code=" .. tostring(code) .. ", falling back to /search")
+  end
+  return {}, nil, false
+end
+
+local function search_html(self, query)
+  local search_url = base_url .. "/search?q=" .. urlencode(query)
+  local code, html, resp_headers, request_error = self:request(search_url, "GET")
+
+  if request_error == "Unauthorized" then
+    return {}, "Unauthorized"
+  end
   if code ~= 200 or not html then
-    if resp_headers and resp_headers["x-amzn-waf-action"] then
+    if code == 202 or (resp_headers and resp_headers["x-amzn-waf-action"]) then
       return {}, "Search blocked by Goodreads bot-challenge (WAF) -- try a fresh session cookie"
     end
     logger.warn("Goodreads search failed. Code:", code)
@@ -1351,7 +1472,9 @@ function GoodreadsApi:findBooks(title, author, _userId)
       seen[book_id] = true
       title_text = decode_entities(title_text)
 
-      local after = html:sub(e, e + 600)
+      local next_title_pos = html:find('data%-testid="book%-item%-title">', e + 1)
+      local after_end = next_title_pos and math.min(next_title_pos - 1, e + 2000) or (e + 2000)
+      local after = html:sub(e, after_end)
       local author_text = after:match('data%-testid="name">([^<]+)</span>') or "Unknown Author"
       author_text = decode_entities(author_text)
 
@@ -1375,7 +1498,53 @@ function GoodreadsApi:findBooks(title, author, _userId)
     end
   end
 
-  return results
+  return rank_goodreads_results(results)
+end
+
+function GoodreadsApi:findBooks(title, author, _userId)
+  local clean_title = ""
+  if type(title) == "string" then
+    clean_title = title:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  end
+
+  local clean_author = ""
+  if type(author) == "string" then
+    local first_author = author:match("^[^\n&;]+") or ""
+    clean_author = first_author:gsub(",", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  end
+
+  local query
+  if clean_title ~= "" and clean_author ~= "" then
+    query = clean_title .. " " .. clean_author
+  elseif clean_title ~= "" then
+    query = clean_title
+  else
+    query = clean_author
+  end
+
+  if query == "" then
+    return {}
+  end
+
+  local results, err, abort = search_autocomplete(self, query)
+  if abort then
+    return {}, err
+  end
+  if #results > 0 then
+    return results
+  end
+
+  if clean_author ~= "" and clean_title ~= "" and clean_title ~= query then
+    results, err, abort = search_autocomplete(self, clean_title)
+    if abort then
+      return {}, err
+    end
+    if #results > 0 then
+      return results
+    end
+  end
+
+  return search_html(self, query)
 end
 
 local function find_book_cache(data, book_query)
