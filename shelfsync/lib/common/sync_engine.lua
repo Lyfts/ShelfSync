@@ -250,7 +250,8 @@ function SyncEngine:onUpdateProgress(completion_callback, gesture_feedback, supp
         local err = self.cache:cacheUserBook()
         self:registerHighlight()
         if err then
-          finish(nil, _("Could not fetch book information from " .. self.label))
+          finish(nil, (self.cache.failureReason and self.cache:failureReason())
+            or _("Could not fetch book information from " .. self.label))
         else
           update()
         end

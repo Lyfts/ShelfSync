@@ -72,7 +72,7 @@ local function request_field_names(data)
 end
 
 -- Private helper to build headers with cookies
-local function get_headers(self, custom_headers)
+local function get_headers(self, method, custom_headers)
   local session = setting_cookie(self, SETTING.STORYGRAPH.SESSION_COOKIE, "session_cookie")
 
   if session == "" then
@@ -81,20 +81,29 @@ local function get_headers(self, custom_headers)
     logger.info("StoryGraph: Using session cookie (length: " .. #session .. ")")
   end
 
+  local is_get = not method or method:upper() == "GET"
   local headers = {
     ["User-Agent"] = "Turbo Native Android Version 39 Mozilla/5.0 (Linux; Android 16; 23090RA98G Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/151.0.7922.200 Mobile Safari/537.36",
     ["Cookie"] = cookie_header(self),
-    ["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-    ["Accept-Language"] = "en",
-    ["Sec-Ch-Ua"] = '"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"',
-    ["Sec-Ch-Ua-Mobile"] = "?0",
-    ["Sec-Ch-Ua-Platform"] = '"macOS"',
-    ["Origin"] = base_url,
-    ["DNT"] = "1",
-    ["Sec-Fetch-Dest"] = "empty",
-    ["Sec-Fetch-Mode"] = "cors",
-    ["Sec-Fetch-Site"] = "same-origin",
+    ["X-Requested-With"] = "com.thestorygraph.thestorygraph",
+    ["Sec-Ch-Ua"] = '"Not=A?Brand";v="99", "Android WebView";v="151", "Chromium";v="151"',
+    ["Sec-Ch-Ua-Mobile"] = "?1",
+    ["Sec-Ch-Ua-Platform"] = '"Android"',
+    ["Accept-Language"] = "en-GB,en-US;q=0.9,en;q=0.8",
   }
+  if is_get then
+    headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+    headers["Sec-Fetch-Site"] = "none"
+    headers["Sec-Fetch-Mode"] = "navigate"
+    headers["Sec-Fetch-Dest"] = "document"
+    headers["Sec-Fetch-User"] = "?1"
+  else
+    headers["Accept"] = "text/vnd.turbo-stream.html, text/html, application/xhtml+xml"
+    headers["Origin"] = base_url
+    headers["Sec-Fetch-Site"] = "same-origin"
+    headers["Sec-Fetch-Mode"] = "cors"
+    headers["Sec-Fetch-Dest"] = "empty"
+  end
   if custom_headers then
     for k, v in pairs(custom_headers) do
       headers[k] = v
@@ -349,6 +358,7 @@ function StoryGraphApi:login(email, password)
 end
 
 function StoryGraphApi:request(url, method, data, custom_headers)
+  self.last_failure = nil
   if not NetworkManager:isConnected() or not self.enabled then
     if self.settings then
       self.settings:debugWarn("StoryGraph: request() aborted before sending - NetworkManager connected="
@@ -382,7 +392,7 @@ function StoryGraphApi:request(url, method, data, custom_headers)
       end
     end
 
-    local headers = get_headers(self, custom_headers)
+    local headers = get_headers(self, method, custom_headers)
     if headers["Cookie"] then
       logger.info("StoryGraph: Final Cookie length: " .. #headers["Cookie"])
     end
@@ -467,6 +477,13 @@ function StoryGraphApi:request(url, method, data, custom_headers)
       end
     end
     local code_num = tonumber(code)
+    if not code_num then
+      self.last_failure = "no_response"
+    elseif headers["cf-mitigated"] == "challenge" then
+      self.last_failure = "cloudflare"
+    elseif code_num == 403 then
+      self.last_failure = "blocked"
+    end
     if code_num and headers["set-cookie"] then
       local session_val = response_cookie(headers, "_storygraph_session")
       if session_val ~= nil and self.settings then
@@ -487,7 +504,18 @@ function StoryGraphApi:request(url, method, data, custom_headers)
     self.settings:debugWarn("StoryGraph: request() subprocess did not complete - completed="
       .. tostring(completed) .. " content_present=" .. tostring(content ~= nil) .. " url=" .. url)
   end
+  self.last_failure = "no_response"
   return nil, "Request failed"
+end
+
+function StoryGraphApi:lastFailureReason()
+  if self.last_failure == "cloudflare" then
+    return "blocked by StoryGraph's Cloudflare check, try again in a few minutes"
+  elseif self.last_failure == "blocked" then
+    return "blocked by StoryGraph (HTTP 403), try again in a few minutes"
+  elseif self.last_failure == "no_response" then
+    return "StoryGraph didn't answer, or the request was interrupted"
+  end
 end
 
 -- Warn (once per cooldown) that the stored session cookie is dead
@@ -514,9 +542,10 @@ function StoryGraphApi:findBooks(title, author, userId)
   if code ~= 200 then
     logger.warn("StoryGraph search failed. code=", code,
       "content_type=", headers and headers["content-type"] or "unknown",
+      "cf_mitigated=", headers and headers["cf-mitigated"] or "none",
       "response_length=", html and #html or 0,
       "location=", headers and headers["location"] or "none")
-    return {}, "Search failed with code " .. (code or "unknown")
+    return {}, self:lastFailureReason() or ("Search failed with code " .. (code or "unknown"))
   end
 
   local root = htmlparser.parse(html, 10000)
@@ -1360,6 +1389,7 @@ function StoryGraphApi:switchEdition(from_book_id, to_book_id)
   if code ~= 200 or not html then
     logger.warn("StoryGraph switchEdition page request failed: code=", code,
       "content_type=", get_headers and get_headers["content-type"] or "unknown",
+      "cf_mitigated=", get_headers and get_headers["cf-mitigated"] or "none",
       "response_length=", html and #html or 0,
       "location=", get_headers and get_headers["location"] or "none")
     return false
