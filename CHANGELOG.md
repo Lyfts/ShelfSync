@@ -3,6 +3,8 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+
+## 2.0.0
 - (feat) **Full-screen ShelfSync dashboard**: ShelfSync now opens as a full-screen dashboard directly from **Tools > ShelfSync** (moved out of **More tools**) or via the new **ShelfSync: Open dashboard** gesture. When a book is open, the dashboard shows its cover, title, author, reading progress, linked services, last known status, and automatic tracking summary, along with quick access to **Sync progress**, **Edit progress**, **Reading status**, **Link or relink**, **Write a review**, **Automatic tracking**, **Book options**, **Connections**, and **Settings**.
 - (feat) **Tabbed book linking and unlinking**: **Link or relink** now opens a single full-screen dialog with tabs for each enabled service so you can search, link, and relink the current book across all services in one place. Linked services show a checkmark on their tab, display the linked title/edition in the footer, and include an **Unlink** action to remove the local link without removing the book from the service.
 - (feat) **Unified Reading status menu**: View and update the current book's reading status across all linked services, a chosen subset of services, or a single service from one menu (jumping straight to the status list when only one service is linked). Opening **Reading status** refreshes remote statuses when online and offers to mark services with no status as Currently Reading.
