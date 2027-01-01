@@ -1,5 +1,6 @@
 local mocks = require("spec.support.koreader_mocks")
 local UIManager = mocks.UIManager
+local ICON = require("shelfsync/lib/common/constants/icons")
 
 -- Capture the SearchDialog options and provide just the mutators this class
 -- uses, without loading KOReader's widget tree.
@@ -127,8 +128,15 @@ describe("ManualLinkDialog provider tabs", function()
     assert.equals(6, #widget.tab_items)
     assert.equals("storygraph", widget.active_tab)
     assert.equals("StoryGraph", widget.tab_items[1].text_func())
-    assert.equals("Hardcover ✓", widget.tab_items[2].text_func())
+    assert.equals("Hardcover " .. ICON.CHECKMARK, widget.tab_items[2].text_func())
     assert.equals("storygraph-seed", widget.items[1].book_id)
+    assert.equals(2, #widget.footer_items)
+    assert.equals("link_status", widget.footer_items[1].id)
+    assert.equals("unlink_action", widget.footer_items[2].id)
+    assert.equals(ICON.TRASH .. "  Unlink", widget.footer_items[2].text)
+    assert.matches("Not linked on", widget.footer_items[1].text_func())
+    assert.is_false(widget.footer_items[1].enabled_func())
+    assert.is_false(widget.footer_items[2].enabled_func())
 
     widget.tab_callback("goodreads")
     assert.equals("goodreads", widget.active_tab)
@@ -148,8 +156,10 @@ describe("ManualLinkDialog provider tabs", function()
     assert.equals("goodreads", changed[#changed].provider)
     assert.equals(selected_book, changed[#changed].book)
     assert.equals("goodreads-manual", widget.active_item.book_id)
+    assert.matches("Linked:", widget.footer_items[1].text_func())
+    assert.is_true(widget.footer_items[2].enabled_func())
 
-    widget.footer_items[1].callback()
+    widget.footer_items[2].callback()
     assert.is_true(states.goodreads.linked)
     assert.matches("Unlink", shown[#shown].text)
     shown[#shown].ok_callback()
@@ -191,7 +201,7 @@ describe("ManualLinkDialog provider tabs", function()
     local widget = shown[1]
     widget.select_book_cb({ book_id = "lt-1", title = "Book" })
     assert.equals("lt-1", states.librarything.linked_book_id)
-    widget.footer_items[1].hold_callback()
+    widget.footer_items[2].hold_callback()
     shown[#shown].ok_callback()
     assert.same(LINK_FIELDS.librarything, states.librarything.linked_books[#states.librarything.linked_books].change._delete)
     assert.is_false(states.storygraph.linked)
@@ -204,9 +214,12 @@ describe("ManualLinkDialog provider tabs", function()
       providers = providers, engines = engines, ui = { document = { file = "/book.epub" } },
     }
     dialog:show("storygraph")
-    local footer = shown[1].footer_items[1]
-    assert.matches("Unlink", footer.text_func())
-    footer.callback()
+    local status = shown[1].footer_items[1]
+    local unlink_action = shown[1].footer_items[2]
+    assert.matches("Linked:", status.text_func())
+    assert.is_false(status.enabled_func())
+    assert.is_true(unlink_action.enabled_func())
+    unlink_action.callback()
     states.storygraph.linked_book_id = "replacement"
     shown[#shown].ok_callback()
     assert.is_true(states.storygraph.linked)
@@ -232,5 +245,32 @@ describe("ManualLinkDialog provider tabs", function()
     dialog:show("storygraph")
     assert.is_true(shown[1].items[1].unavailable)
     assert.matches("unavailable", shown[1].items[1].title)
+  end)
+
+  it("toggles unlink_action enabled_func and status text across tabs", function()
+    local engines, states = makeEngines()
+    states.hardcover.linked = true
+    states.hardcover.linked_book_id = "hc-1"
+    local dialog = ManualLinkDialog:new {
+      providers = providers, engines = engines, ui = { document = { file = "/books/test.epub" } },
+    }
+    dialog:show("storygraph")
+    local widget = shown[1]
+    local status = widget.footer_items[1]
+    local unlink_action = widget.footer_items[2]
+
+    assert.is_false(status.enabled)
+    assert.is_false(status.enabled_func())
+    assert.is_false(unlink_action.enabled_func())
+    assert.matches("Not linked on", status.text_func())
+
+    widget.tab_callback("hardcover")
+    assert.is_false(status.enabled_func())
+    assert.is_true(unlink_action.enabled_func())
+    assert.matches("Linked:", status.text_func())
+
+    widget.tab_callback("storygraph")
+    assert.is_false(unlink_action.enabled_func())
+    assert.matches("Not linked on", status.text_func())
   end)
 end)

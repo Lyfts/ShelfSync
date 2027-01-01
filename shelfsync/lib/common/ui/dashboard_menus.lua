@@ -25,9 +25,11 @@ function Menus.connections(app)
       callback = function() engine.settings:setProviderEnabled(not engine.settings:providerEnabled()) end,
     })
     table.insert(accounts, {
-      text_func = function()
-        return _(provider.label) .. "  ·  " .. (engine.api:hasCredential() and _("Credentials saved") or _("Sign in"))
+      text = _(provider.label),
+      mandatory_func = function()
+        return engine.api:hasCredential() and _("Credentials saved") or _("Sign in")
       end,
+      mandatory_dim = true,
       sub_item_table_func = function() return provider.account_ui.items(engine) end,
     })
   end

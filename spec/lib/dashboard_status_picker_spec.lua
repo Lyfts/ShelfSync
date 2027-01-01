@@ -66,10 +66,9 @@ describe("Dashboard Reading status picker", function()
     local items = menus[1].item_table
     assert.equals("Reading status", menus[1].title)
     assert.is_table(findItem(items, "All linked services"))
-    assert.is_table(findItem(items, "Some linked services…"))
-    assert.is_false(findItem(items, "── Individual services ──").enabled)
-    assert.is_table(findItem(items, "One — Currently Reading"))
-    assert.is_table(findItem(items, "Two — Currently Reading"))
+    assert.is_true(findItem(items, "Some linked services…").separator)
+    assert.equals("Currently Reading", findItem(items, "One").mandatory)
+    assert.equals("Currently Reading", findItem(items, "Two").mandatory)
   end)
 
   it("opens statuses directly for the only active linked service", function()
@@ -115,7 +114,7 @@ describe("Dashboard Reading status picker", function()
     dashboard:show()
     mocks.UIManager.show = original_show
     package.loaded["shelfsync/lib/common/ui/dashboard_view"] = original_view
-    assert.equals("Link this book", view.buttons[1][1].text)
+    assert.matches("Link this book", view.primary_button.text)
     assert.matches("sign in under Connections", view.book_details)
   end)
 
@@ -140,8 +139,8 @@ describe("Dashboard Reading status picker", function()
     end
     dashboard.app.engines.two.provider.findUserBookFor = function() return nil, "offline" end
     dashboard:_showStatusPicker()
-    assert.is_table(findItem(menus[1].item_table, "One — Read"))
-    assert.is_table(findItem(menus[1].item_table, "Two — Currently Reading"))
+    assert.equals("Read", findItem(menus[1].item_table, "One").mandatory)
+    assert.equals("Currently Reading", findItem(menus[1].item_table, "Two").mandatory)
   end)
 
   it("shows a loading message during status checks and closes it afterward", function()
@@ -232,7 +231,7 @@ describe("Dashboard Reading status picker", function()
       return { status_id = STATUS.STATUS.FINISHED }
     end
     dashboard:_showStatusPicker()
-    assert.is_table(findItem(menus[1].item_table, "One — Currently Reading"))
+    assert.equals("Currently Reading", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("ignores a refresh when the saved link table changes in place", function()
@@ -246,7 +245,7 @@ describe("Dashboard Reading status picker", function()
     end
     engine.settings.updateBookSetting = function() error("must not update the replacement link") end
     dashboard:_showStatusPicker()
-    assert.is_table(findItem(menus[1].item_table, "One — Currently Reading"))
+    assert.equals("Currently Reading", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("keeps a newer status set while the refresh waits", function()
@@ -257,12 +256,12 @@ describe("Dashboard Reading status picker", function()
       return { status_id = STATUS.STATUS.FINISHED }
     end
     dashboard:_showStatusPicker()
-    assert.is_table(findItem(menus[1].item_table, "One — Paused"))
+    assert.equals("Paused", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("sets one service's status from its own submenu", function()
     dashboard:_showStatusPicker()
-    local item = findItem(menus[1].item_table, "One — Currently Reading")
+    local item = findItem(menus[1].item_table, "One")
     local statuses = item.sub_item_table_func(menus[1])
 
     findItem(statuses, "Read").callback()
@@ -270,7 +269,7 @@ describe("Dashboard Reading status picker", function()
     assert.equals(1, #set_calls)
     assert.equals(STATUS.STATUS.FINISHED, set_calls[1].status)
     assert.same({ one = true }, set_calls[1].selected)
-    assert.is_table(findItem(menus[1].item_table, "One — Read"))
+    assert.equals("Read", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("sets all linked services at once", function()

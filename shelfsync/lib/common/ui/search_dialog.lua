@@ -168,18 +168,6 @@ function BookSearchDialog:init()
     self.height = Screen:getHeight() - Screen:scaleBySize(50)
   end
 
-  local header
-  if self.dashboard_style then
-    header = TitleBar:new {
-      width = self.width,
-      title = _("ShelfSync"),
-      subtitle = _("Link or relink"),
-      with_bottom_line = true,
-      close_callback = function() self:onClose() end,
-      show_parent = self,
-    }
-  end
-
   local left_icon, left_icon_callback
   if self.search_callback then
     left_icon = "appbar.search"
@@ -189,21 +177,36 @@ function BookSearchDialog:init()
     left_icon_callback = self.left_icon_callback
   end
 
+  local header
+  if self.dashboard_style then
+    header = TitleBar:new {
+      width = self.width,
+      title = self.title or _("Select book"),
+      subtitle = _("Link or relink"),
+      with_bottom_line = true,
+      left_icon = left_icon,
+      left_icon_tap_callback = left_icon_callback,
+      close_callback = function() self:onClose() end,
+      show_parent = self,
+    }
+    self.header = header
+  end
+
   local tab_button_table
   if self.tab_items and #self.tab_items > 0 then
     local tab_rows = {}
     local row = {}
     for i, tab in ipairs(self.tab_items) do
       local current_tab = tab
+      local is_active = self.active_tab == current_tab.key
       table.insert(row, {
         id = current_tab.key,
         height = self.dashboard_style and Screen:scaleBySize(44) or nil,
         font_size = self.dashboard_style and 16 or nil,
-        font_bold = false,
+        font_bold = is_active,
+        background = is_active and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE,
         text_func = function()
-          local prefix = self.active_tab == current_tab.key and "• " or ""
-          local label = current_tab.text_func and current_tab.text_func() or current_tab.text
-          return prefix .. label
+          return current_tab.text_func and current_tab.text_func() or current_tab.text
         end,
         callback = function()
           if self.tab_callback then
@@ -241,21 +244,8 @@ function BookSearchDialog:init()
     + (not self.dashboard_style and (tab_button_table or footer_button_table)
       and 2 * Size.span.vertical_default or 0)
 
-  local results_title
-  if self.dashboard_style then
-    results_title = TitleBar:new {
-      width = self.width - 2 * Size.border.window,
-      title = self.title or _("Select book"),
-      align = "center",
-      with_bottom_line = true,
-      left_icon = left_icon,
-      left_icon_tap_callback = left_icon_callback,
-      show_parent = self,
-    }
-  end
-
   self.menu = SearchMenu:new {
-    custom_title_bar = results_title,
+    no_title = self.dashboard_style,
     single_line = false,
     multilines_show_more_text = true,
     title = self.title or "Select book",
@@ -341,6 +331,9 @@ end
 
 function BookSearchDialog:setTitle(title)
   self.menu.title = title
+  if self.header and title and self.header.setTitle then
+    self.header:setTitle(title)
+  end
 end
 
 function BookSearchDialog:onClose()
@@ -382,6 +375,9 @@ function BookSearchDialog:setItems(title, items, active_item, search_value)
       end
     end
   end
+  if self.header and title and self.header.setTitle then
+    self.header:setTitle(title)
+  end
   self.menu:switchItemTable(title, new_item_table)
   self.search_value = search_value
 end
@@ -392,14 +388,26 @@ function BookSearchDialog:setActiveTab(key)
     for _, tab in ipairs(self.tab_items) do
       local button = self.tab_button_table:getButtonById(tab.key)
       if button then
+        local is_active = key == tab.key
+        button.font_bold = is_active
+        button.text_font_bold = is_active
+        button.background = is_active and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE
+        if button.frame then
+          button.frame.background = button.background
+        end
         local label = tab.text_func and tab.text_func() or tab.text
-        button:setText((key == tab.key and "• " or "") .. label, button.width)
+        button:setText(label, button.width)
       end
     end
     if self.footer_button_table then
       for _, item in ipairs(self.footer_items) do
         local button = item.id and self.footer_button_table:getButtonById(item.id)
-        if button and item.text_func then button:setText(item.text_func(), button.width) end
+        if button then
+          if item.text_func then button:setText(item.text_func(), button.width) end
+          if item.enabled_func and button.enableDisable then
+            button:enableDisable(item.enabled_func())
+          end
+        end
       end
     end
     UIManager:setDirty(self, "ui")

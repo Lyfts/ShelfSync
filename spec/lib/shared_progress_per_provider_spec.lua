@@ -13,15 +13,38 @@ package.loaded["ffi/util"].template = function(s, ...)
   end))
 end
 
+local ICON = require("shelfsync/lib/common/constants/icons")
+
 local real_show = UIManager.show
-local spin, dialog, confirm_text, updated, sent, messages
+local real_set_dirty = UIManager.setDirty
+local spin, dialog, confirm_text, updated, sent, messages, dialog_creations, show_calls, dirty_calls
 package.loaded["ui/widget/spinwidget"] = {
   new = function(_, options) spin = options; return options end,
 }
 package.loaded["ui/widget/buttondialog"] = {
   new = function(_, options)
+    dialog_creations = (dialog_creations or 0) + 1
     dialog = options
-    options.onClose = function() end
+    local controls = {}
+    for _, row in ipairs(options.buttons or {}) do
+      for _, item in ipairs(row) do
+        if item.id then
+          controls[item.id] = {
+            text = item.text,
+            width = 200,
+            setText = function(self, text) self.text = text end,
+          }
+        end
+      end
+    end
+    options.title_widget = {
+      text = options.title,
+      setText = function(self, text) self.text = text end,
+    }
+    options.getButtonById = function(_, id) return controls[id] end
+    options.onClose = function(self)
+      if self then self.closed = true else options.closed = true end
+    end
     return options
   end,
 }
@@ -64,8 +87,13 @@ describe("Edit progress per provider", function()
 
   before_each(function()
     spin, dialog, confirm_text, updated, sent, messages = nil, nil, nil, {}, {}, {}
+    dialog_creations, show_calls, dirty_calls = 0, 0, 0
     UIManager.show = function(_, widget)
+      show_calls = show_calls + 1
       if widget and widget.text then table.insert(messages, widget.text) end
+    end
+    UIManager.setDirty = function()
+      dirty_calls = dirty_calls + 1
     end
     engines = {
       one = makeEngine(42.4, "reading"),
@@ -84,7 +112,10 @@ describe("Edit progress per provider", function()
     }
   end)
 
-  after_each(function() UIManager.show = real_show end)
+  after_each(function()
+    UIManager.show = real_show
+    UIManager.setDirty = real_set_dirty
+  end)
 
   local function findButton(text)
     for _, row in ipairs(dialog.buttons) do
@@ -99,15 +130,74 @@ describe("Edit progress per provider", function()
 
     progress:show()
 
-    assert.equals("One: 42%", findButton("One:").text)
-    assert.is_true(findButton("One:").enabled)
-    assert.matches("Two: not currently reading", findButton("Two:").text)
-    assert.is_false(findButton("Two:").enabled)
+    local one = findButton("One\n")
+    local two = findButton("Two\n")
+    assert.equals("One\n42%", one.text)
+    assert.equals("provider_one", one.id)
+    assert.is_true(one.multiline)
+    assert.equals(17, one.font_size)
+    assert.is_false(one.font_bold)
+    assert.equals(58, one.height)
+    assert.is_true(one.enabled)
+    assert.equals("Two\nRead", two.text)
+    assert.is_false(two.enabled)
+  end)
+
+  it("toggles between All: pages and All: percentage in place without closing or reopening", function()
+    progress:show()
+
+    local opened_dialog = dialog
+    assert.equals(1, dialog_creations)
+    assert.equals(1, show_calls)
+    assert.equals("Edit progress — Pages", opened_dialog.title)
+    assert.equals("Edit progress — Pages", opened_dialog.title_widget.text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", findButton("All: pages").text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: percentage", findButton("All: percentage").text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", opened_dialog:getButtonById("mode_pages").text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: percentage", opened_dialog:getButtonById("mode_percentage").text)
+
+    findButton("All: percentage").callback()
+
+    assert.equals(opened_dialog, dialog)
+    assert.equals(1, dialog_creations)
+    assert.equals(1, show_calls)
+    assert.is_nil(opened_dialog.closed)
+    assert.equals(1, dirty_calls)
+    assert.equals("Edit progress — Percentage", opened_dialog.title)
+    assert.equals("Edit progress — Percentage", opened_dialog.title_widget.text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: pages", findButton("All: pages").text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: percentage", findButton("All: percentage").text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: pages", opened_dialog:getButtonById("mode_pages").text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: percentage", opened_dialog:getButtonById("mode_percentage").text)
+
+    findButton("All: pages").callback()
+
+    assert.equals(opened_dialog, dialog)
+    assert.equals(1, dialog_creations)
+    assert.equals(1, show_calls)
+    assert.is_nil(opened_dialog.closed)
+    assert.equals(2, dirty_calls)
+    assert.equals("Edit progress — Pages", opened_dialog.title)
+    assert.equals("Edit progress — Pages", opened_dialog.title_widget.text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", findButton("All: pages").text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: percentage", findButton("All: percentage").text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: pages", opened_dialog:getButtonById("mode_pages").text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  All: percentage", opened_dialog:getButtonById("mode_percentage").text)
+  end)
+
+  it("preserves toggled mode when returning via Back from single provider methods", function()
+    progress:show()
+    findButton("All: percentage").callback()
+    findButton("One\n").callback()
+    findButton("Back").callback()
+
+    assert.equals("Edit progress — Percentage", dialog.title)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  All: percentage", findButton("All: percentage").text)
   end)
 
   it("updates only the chosen provider", function()
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     findButton("Local page").callback()
 
     assert.is_table(spin)
@@ -169,7 +259,7 @@ describe("Edit progress per provider", function()
     local forced
     engines.one.dialog_manager.confirm = function(_, options) forced = options.text end
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     findButton("Local page").callback()
     spin.value = 20
     spin.callback(spin)
@@ -204,7 +294,7 @@ describe("Edit progress per provider", function()
 
   it("sets an exact edition page for a single provider", function()
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     findButton("Edition page").callback()
     assert.equals("Set edition page", spin.title_text)
     assert.equals(400, spin.value_max)
@@ -218,17 +308,17 @@ describe("Edit progress per provider", function()
     engines.one.settings.pages = function() return nil end
     engines.one.provider.canPushProgress = function() return false end
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     assert.is_not_nil(findButton("Local page"))
     assert.is_nil(findButton("Percentage"))
     assert.is_nil(findButton("Edition page"))
     findButton("Back").callback()
-    assert.is_not_nil(findButton("One:"))
+    assert.is_not_nil(findButton("One\n"))
   end)
 
   it("lets a single provider use percentages independently of the bulk mode", function()
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     findButton("Percentage").callback()
     spin.value = 75
     spin.callback(spin)
@@ -237,7 +327,7 @@ describe("Edit progress per provider", function()
 
   it("does not open a progress editor for a different book", function()
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     progress.ui.document = { file = "/other.epub", getPageCount = function() return 300 end }
     findButton("Local page").callback()
     assert.is_nil(spin)
@@ -249,7 +339,7 @@ describe("Edit progress per provider", function()
     engines.one.settings.readBookSettings = function() return { book_id = book_id, edition_id = 1 } end
     engines.one.dialog_manager.maybeConfirm = function(_, options) confirm = options.ok_callback end
     progress:show()
-    findButton("One:").callback()
+    findButton("One\n").callback()
     findButton("Local page").callback()
     spin.value = 50
     spin.callback(spin)

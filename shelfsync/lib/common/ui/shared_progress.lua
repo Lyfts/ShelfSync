@@ -1,9 +1,28 @@
 local _ = require("gettext")
 local T = require("ffi/util").template
+local Device = require("device")
 local UIManager = require("ui/uimanager")
 local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
 local SpinWidget = require("ui/widget/spinwidget")
+local ICON = require("shelfsync/lib/common/constants/icons")
+
+local function tryRequire(name)
+  local ok, mod = pcall(require, name)
+  if ok then return mod end
+  return nil
+end
+
+local Blitbuffer = tryRequire("ffi/blitbuffer")
+local Font = tryRequire("ui/font")
+local TextBoxWidget = tryRequire("ui/widget/textboxwidget")
+
+local Screen = Device.screen
+
+local function scale(n)
+  local screen = Device.screen or Screen
+  return screen and screen:scaleBySize(n) or n
+end
 
 local Progress = {}
 Progress.__index = Progress
@@ -31,10 +50,12 @@ local function progressProviders(self)
         entry.skip_reason = status_name
             and T(_("not currently reading (%1)"), _(status_name))
           or _("reading status is unknown; use Sync progress to refresh it")
+        entry.short_reason = status_name and _(status_name) or _("Status unknown")
         table.insert(skipped, entry)
       elseif engine.provider.requires_remote_page_count
           and (not tonumber(engine.settings:pages()) or tonumber(engine.settings:pages()) <= 0) then
         entry.skip_reason = _("linked edition page count is unavailable")
+        entry.short_reason = _("No page count")
         table.insert(skipped, entry)
       else
         table.insert(eligible, entry)
@@ -290,13 +311,48 @@ local function providerProgressDetail(engine)
   if type(percent) == "number" then
     return T(_("%1%"), math.floor(percent + 0.5))
   end
-  return _("progress not reported")
+  return _("Progress unknown")
+end
+
+local function applyMultilineButtons(dialog, buttons)
+  if not dialog.getButtonById then return end
+  local bb = Blitbuffer or tryRequire("ffi/blitbuffer")
+  local font = Font or tryRequire("ui/font")
+  local tbw = TextBoxWidget or tryRequire("ui/widget/textboxwidget")
+  if not (bb and font and tbw) then return end
+
+  for _, button_row in ipairs(buttons) do
+    for _, item in ipairs(button_row) do
+      if item.multiline and item.id then
+        local button = dialog:getButtonById(item.id)
+        if button and button.label_container and button.label_container.dimen then
+          if button.label_widget and button.label_widget.free then
+            button.label_widget:free()
+          end
+          button.text = item.text
+          button.label_widget = tbw:new {
+            text = button.text,
+            face = font:getFace("cfont", item.font_size),
+            bold = item.font_bold == true,
+            alignment = item.align or "center",
+            width = button.label_container.dimen.w,
+            height = button.label_container.dimen.h,
+            height_adjust = false,
+            height_overflow_show_ellipsis = true,
+            fgcolor = button.enabled ~= false and bb.COLOR_BLACK or bb.COLOR_DARK_GRAY,
+          }
+          button.label_container[1] = button.label_widget
+        end
+      end
+    end
+  end
 end
 
 function Progress:show(mode)
   if not self.ui.document then return end
   local document = self.ui.document
   local by_percentage = mode == "percentage"
+  local current_mode = by_percentage and "percentage" or "pages"
   local eligible, skipped = progressProviders(self)
   if #eligible == 0 then
     UIManager:show(InfoMessage:new {
@@ -336,7 +392,7 @@ function Progress:show(mode)
     if show_back then
       table.insert(methods, { { text = _("Back"), callback = function()
         method_dialog:onClose()
-        if self.ui.document == document then self:show(mode) end
+        if self.ui.document == document then self:show(current_mode) end
       end } })
     end
     method_dialog = ButtonDialog:new { title = _(provider.label) .. ": " .. _("Edit progress"), buttons = methods }
@@ -348,19 +404,58 @@ function Progress:show(mode)
   end
 
   local dialog
-  local function modeButton(label, selected, next_mode)
+  local mode_pages_item, mode_percentage_item
+  local function modeText(label, selected)
+    return (selected and ICON.CHECKBOX_CHECKED .. "  " or ICON.CHECKBOX_UNCHECKED .. "  ") .. label
+  end
+  local function dialogTitle(active_mode)
+    return _("Edit progress") .. (active_mode == "percentage" and _(" — Percentage") or _(" — Pages"))
+  end
+  local function updateModeUI(next_mode)
+    current_mode = next_mode
+    local title = dialogTitle(current_mode)
+    dialog.title = title
+    local title_widget = dialog.title_widget or dialog._title_widget
+    if title_widget then
+      if title_widget.setText then
+        title_widget:setText(title)
+      elseif title_widget.setTitle then
+        title_widget:setTitle(title)
+      end
+    end
+    mode_pages_item.text = modeText(_("All: pages"), current_mode == "pages")
+    mode_percentage_item.text = modeText(_("All: percentage"), current_mode == "percentage")
+    if dialog.getButtonById then
+      local pages_btn = dialog:getButtonById("mode_pages")
+      if pages_btn and pages_btn.setText then
+        pages_btn:setText(mode_pages_item.text, pages_btn.width)
+      end
+      local pct_btn = dialog:getButtonById("mode_percentage")
+      if pct_btn and pct_btn.setText then
+        pct_btn:setText(mode_percentage_item.text, pct_btn.width)
+      end
+    end
+    if UIManager.setDirty then UIManager:setDirty(dialog, "ui") end
+  end
+  local function modeButton(id, label, selected, next_mode)
     return {
-      text = (selected and "☑  " or "☐  ") .. label,
+      id = id,
+      text = modeText(label, selected),
       callback = function()
-        dialog:onClose()
-        if self.ui.document == document then self:show(next_mode) end
+        if self.ui.document ~= document then
+          dialog:onClose()
+          return
+        end
+        updateModeUI(next_mode)
       end,
     }
   end
+  mode_pages_item = modeButton("mode_pages", _("All: pages"), current_mode == "pages", "pages")
+  mode_percentage_item = modeButton("mode_percentage", _("All: percentage"), current_mode == "percentage", "percentage")
   local buttons = {
     {
-      modeButton(_("All: pages"), not by_percentage, "pages"),
-      modeButton(_("All: percentage"), by_percentage, "percentage"),
+      mode_pages_item,
+      mode_percentage_item,
     },
     {
       {
@@ -368,7 +463,7 @@ function Progress:show(mode)
         callback = function()
           dialog:onClose()
           if self.ui.document == document then
-            pickProgress(self, eligible, skipped, by_percentage and "percentage" or "pages")
+            pickProgress(self, eligible, skipped, current_mode)
           end
         end,
       },
@@ -381,14 +476,19 @@ function Progress:show(mode)
       local entry = by_key[provider.key]
       local detail
       if not entry then
-        detail = _("progress sync unavailable")
-      elseif entry.skip_reason then
-        detail = entry.skip_reason
+        detail = _("Sync unavailable")
+      elseif entry.short_reason or entry.skip_reason then
+        detail = entry.short_reason or entry.skip_reason
       else
         detail = providerProgressDetail(engine)
       end
       table.insert(row, {
-        text = _(provider.label) .. ": " .. detail,
+        id = "provider_" .. provider.key,
+        text = _(provider.label) .. "\n" .. detail,
+        multiline = true,
+        font_size = 17,
+        font_bold = false,
+        height = scale(58),
         enabled = entry ~= nil and entry.skip_reason == nil,
         callback = function()
           dialog:onClose()
@@ -405,13 +505,14 @@ function Progress:show(mode)
   if #row > 0 then table.insert(buttons, row) end
 
   dialog = ButtonDialog:new {
-    title = _("Edit progress") .. (by_percentage and _(" — Percentage") or _(" — Pages")),
+    title = dialogTitle(current_mode),
     title_align = "left",
     use_info_style = false,
     width_factor = 0.9,
     rows_per_page = 5,
     buttons = buttons,
   }
+  applyMultilineButtons(dialog, buttons)
   UIManager:show(dialog)
 end
 

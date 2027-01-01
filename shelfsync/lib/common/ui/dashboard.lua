@@ -6,6 +6,7 @@ local NetworkManager = require("ui/network/manager")
 local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 
+local ICON = require("shelfsync/lib/common/constants/icons")
 local PROVIDERS = require("shelfsync/lib/common/constants/providers")
 local STATUS = require("shelfsync/lib/common/constants/status")
 local DashboardMenus = require("shelfsync/lib/common/ui/dashboard_menus")
@@ -47,20 +48,22 @@ end
 function Dashboard:show()
   self:_closeHome()
   local document = self.app.ui.document
-  local title, details = _("No book open"), _("Open a book to manage its reading and sync.")
-  local progress, needs_link
+  local title = _("No book open")
+  local author, progress_text, progress, needs_link
+  local sync_details = _("Open a book to manage its reading and sync.")
   if document then
     local props = document:getProps() or {}
     title = props.title and props.title ~= "" and props.title or _("Current book")
-    local author = type(props.authors) == "string" and props.authors or props.author
+    local raw_author = type(props.authors) == "string" and props.authors or props.author
+    if type(raw_author) == "string" and raw_author ~= "" then
+      author = raw_author
+    end
     local page = self.app.ui.getCurrentPage and self.app.ui:getCurrentPage()
     local total = document:getPageCount()
-    local lines = {}
-    if type(author) == "string" and author ~= "" then table.insert(lines, author) end
     if page and total and total > 0 then
       progress = math.max(0, math.min(1, page / total))
-      table.insert(lines, _("Page ") .. tostring(page) .. _(" of ") .. tostring(total)
-        .. "  ·  " .. tostring(math.floor(page * 100 / total + 0.5)) .. "%")
+      progress_text = _("Page ") .. tostring(page) .. _(" of ") .. tostring(total)
+        .. "  ·  " .. tostring(math.floor(page * 100 / total + 0.5)) .. "%"
     end
     local linked = self:_linkedEngines()
     needs_link = #linked == 0
@@ -79,6 +82,7 @@ function Dashboard:show()
         unknown = true
       end
     end
+    local lines = {}
     table.insert(lines, #names > 0 and (_("Linked: ") .. table.concat(names, ", "))
       or _("No services linked yet. Link this book to get started; sign in under Connections if needed."))
     if #names > 0 then
@@ -90,43 +94,85 @@ function Dashboard:show()
         table.insert(lines, _("Tracking enabled in settings: ") .. saved_tracking .. "/" .. #names)
       end
     end
-    details = table.concat(lines, "\n")
+    sync_details = table.concat(lines, "\n")
   end
 
   local View = require("shelfsync/lib/common/ui/dashboard_view")
   local dialog
-  local buttons = {
-      { { text = _("Sync progress"), enabled = document ~= nil,
-          callback = function() self:_syncNow() end },
-        { text = _("Edit progress"), enabled = document ~= nil,
+  local primary_button, reading_buttons
+  if document then
+    local sync_button = {
+      text = ICON.CHECKMARK .. "  " .. _("Sync progress"),
+      callback = function() self:_syncNow() end,
+    }
+    local link_button = {
+      text = ICON.LINK .. "  " .. _("Link or relink"),
+      callback = function() self:_showLinkPicker() end,
+    }
+    primary_button = needs_link and {
+      text = ICON.LINK .. "  " .. _("Link this book"),
+      callback = function() self:_showLinkPicker() end,
+    } or sync_button
+    reading_buttons = {
+      {
+        {
+          text = ICON.OPEN_BOOK .. "  " .. _("Edit progress"),
           callback = function()
-            SharedProgress:new { ui = self.app.ui, providers = PROVIDERS, engines = self.app.engines,
-              on_update = function() if self.home_dialog == dialog then self:show() end end }:show()
-          end } },
-      { { text = _("Reading status"), enabled = document ~= nil,
-          callback = function() self:_showStatusPicker() end },
-        { text = _("Link or relink"), enabled = document ~= nil,
-          callback = function() self:_showLinkPicker() end } },
-      { { text = _("Write a review"), enabled = document ~= nil,
-          callback = function() self.app.review_menu:show() end },
-        { text = _("Automatic tracking"), enabled = document ~= nil,
-          callback = function() self:_showTrackingMenu() end } },
-      { { text = _("Book options"), enabled = document ~= nil,
-          callback = function() self:_showBookOptions() end },
-        { text = _("Connections"), callback = function() self:_showProvidersMenu() end } },
-      { { text = _("Settings"), callback = function() self:_showSettingsMenu() end },
-        { text = _("About"), callback = function() self:_showAbout() end } },
+            SharedProgress:new {
+              ui = self.app.ui,
+              providers = PROVIDERS,
+              engines = self.app.engines,
+              on_update = function() if self.home_dialog == dialog then self:show() end end,
+            }:show()
+          end,
+        },
+        {
+          text = ICON.BOOKMARK .. "  " .. _("Reading status"),
+          callback = function() self:_showStatusPicker() end,
+        },
+      },
+      {
+        needs_link and sync_button or link_button,
+        {
+          text = ICON.STAR .. "  " .. _("Write a review"),
+          callback = function() self.app.review_menu:show() end,
+        },
+      },
+      {
+        {
+          text = _("Automatic tracking"),
+          callback = function() self:_showTrackingMenu() end,
+        },
+        {
+          text = _("Book options"),
+          callback = function() self:_showBookOptions() end,
+        },
+      },
+    }
+  end
+  local management_buttons = {
+    {
+      { text = _("Connections"), callback = function() self:_showProvidersMenu() end },
+      { text = _("Settings"), callback = function() self:_showSettingsMenu() end },
+    },
   }
-  if needs_link then
-    buttons[1][1], buttons[2][2] = buttons[2][2], buttons[1][1]
-    buttons[1][1].text = _("Link this book")
+  if not document then
+    table.insert(management_buttons, {
+      { text = _("About"), callback = function() self:_showAbout() end },
+    })
   end
   dialog = View:new {
     document = document,
     progress = progress,
+    progress_text = progress_text,
     book_title = title,
-    book_details = details,
-    buttons = buttons,
+    book_author = author,
+    sync_details = sync_details,
+    book_details = sync_details,
+    primary_button = primary_button,
+    reading_buttons = reading_buttons,
+    management_buttons = management_buttons,
+    about_callback = function() self:_showAbout() end,
     close_callback = function()
       if self.home_dialog == dialog then self.home_dialog = nil end
     end,
@@ -290,7 +336,9 @@ function Dashboard:_openStatusPicker()
     { text = _("All linked services"), sub_item_table_func = function(parent_menu)
         return self:_statusItems(nil, parent_menu)
       end },
-    { text = _("Some linked services…"), sub_item_table_func = function(parent_menu)
+    { text = _("Some linked services…"),
+      separator = true,
+      sub_item_table_func = function(parent_menu)
         local selected = {}
         for _index, provider in ipairs(linked) do selected[provider.key] = true end
         local sub = {}
@@ -305,13 +353,14 @@ function Dashboard:_openStatusPicker()
           sub_item_table_func = function() return self:_statusItems(selected, parent_menu) end })
         return sub
       end },
-    { text = _("── Individual services ──"), enabled = false },
   }
   for _index, provider in ipairs(linked) do
     local engine = self.app.engines[provider.key]
     local selection = { [provider.key] = true }
     table.insert(items, {
-      text_func = function() return _(provider.label) .. " — " .. engineStatusName(engine) end,
+      text = _(provider.label),
+      mandatory_func = function() return engineStatusName(engine) end,
+      mandatory_dim = true,
       sub_item_table_func = function(parent_menu)
         return self:_statusItems(selection, parent_menu)
       end,
@@ -379,22 +428,30 @@ function Dashboard:_showMenu(title, item_table)
     for _index, item in ipairs(items or {}) do
       if not item._shelfsync_prepared then
         local original_text, original_func = item.text, item.text_func
-        if item.checked_func or item.enabled_func then
+        item._shelfsync_original_mandatory = item.mandatory
+        item._shelfsync_original_mandatory_dim = item.mandatory_dim
+        if item.checked_func then
           item.text_func = function()
             local label = original_func and original_func() or original_text or ""
-            if item.checked_func then
-              label = (item.checked_func() and "☑  " or "☐  ") .. label
-            end
-            if item.enabled_func and not item.enabled_func() then
-              label = label .. "  ·  " .. (item.unavailable_reason_func and item.unavailable_reason_func() or _("Unavailable"))
-            end
-            return label
+            return (item.checked_func() and ICON.CHECKBOX_CHECKED or ICON.CHECKBOX_UNCHECKED) .. "  " .. label
           end
         end
         item._shelfsync_prepared = true
       end
       if item.text_func then
         item.text = item.text_func()
+      end
+      if item.enabled_func and not item.enabled_func() then
+        item.mandatory = item.unavailable_reason_func and item.unavailable_reason_func() or _("Unavailable")
+        item.mandatory_dim = true
+      elseif item.mandatory_func then
+        item.mandatory = item.mandatory_func()
+        if item.mandatory_dim == nil then
+          item.mandatory_dim = true
+        end
+      elseif item.enabled_func then
+        item.mandatory = item._shelfsync_original_mandatory
+        item.mandatory_dim = item._shelfsync_original_mandatory_dim
       end
     end
   end

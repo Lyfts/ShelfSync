@@ -7,6 +7,7 @@ local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 
 local logger = require("shelfsync/lib/common/safe_logger")
+local ICON = require("shelfsync/lib/common/constants/icons")
 local SETTING = require("shelfsync/lib/common/constants/settings")
 local SearchDialog = require("shelfsync/lib/common/ui/search_dialog")
 
@@ -289,7 +290,7 @@ function ManualLinkDialog:show(provider_key, callback, close_callback)
       text_func = function()
         local engine = self.engines[current_provider.key]
         local linked = engine and engine.settings:bookLinked()
-        return _(current_provider.label) .. (linked and " ✓" or "")
+        return _(current_provider.label) .. (linked and (" " .. ICON.CHECKMARK) or "")
       end,
     })
   end
@@ -319,10 +320,19 @@ function ManualLinkDialog:show(provider_key, callback, close_callback)
           local provider = self:_activeProvider()
           local engine = self:_activeEngine()
           if engine and engine.settings:bookLinked() then
-            return T(_("Unlink: %1"), engine.provider:getLinkedBookLabel())
+            return T(_("Linked: %1"), engine.provider:getLinkedBookLabel())
           end
-          return T(_("No saved book link for %1"), provider and _(provider.label) or "")
+          return T(_("Not linked on %1"), provider and _(provider.label) or "")
         end,
+        enabled = false,
+        enabled_func = function()
+          return false
+        end,
+        font_bold = false,
+      },
+      {
+        id = "unlink_action",
+        text = ICON.TRASH .. "  " .. _("Unlink"),
         enabled_func = function()
           local engine = self:_activeEngine()
           return engine and engine.settings:bookLinked() or false
