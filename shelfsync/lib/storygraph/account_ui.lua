@@ -20,7 +20,7 @@ function Account.items(self)
     {
       text = _("Log in"),
       keep_menu_open = true,
-      callback = function()
+      callback = function(menu_instance)
         local MultiInputDialog = require("ui/widget/multiinputdialog")
         local dialog
         dialog = MultiInputDialog:new {
@@ -58,6 +58,9 @@ function Account.items(self)
                     UIManager:close(info)
 
                     if ok then
+                      if menu_instance and menu_instance.updateItems then
+                        menu_instance:updateItems()
+                      end
                       UIManager:show(InfoMessage:new { text = _("Logged in to StoryGraph") })
                     else
                       UIManager:show(InfoMessage:new {
@@ -95,17 +98,18 @@ The session cookie expires periodically (StoryGraph, not this plugin, decides wh
     },
     {
       text = _("StoryGraph Session Cookie"),
-      text_func = function()
+      mandatory_func = function()
         local set = self.settings:readSetting(SETTING.STORYGRAPH.SESSION_COOKIE)
         if not set or set == "" then set = legacy_config.session_cookie end
-        return _("StoryGraph Session Cookie") .. (set and set ~= "" and _(" (set)") or _(" (not set)"))
+        return (set and set ~= "") and _("Set") or _("Not set")
       end,
+      mandatory_dim = true,
       hold_callback = function()
         UIManager:show(InfoMessage:new {
           text = _("Value of the '_storygraph_session' cookie from a logged-in browser session. See \"How to get your cookies\" above."),
         })
       end,
-      callback = function()
+      callback = function(menu_instance)
         local MultiInputDialog = require("ui/widget/multiinputdialog")
         local dialog
         dialog = MultiInputDialog:new {
@@ -129,27 +133,32 @@ The session cookie expires periodically (StoryGraph, not this plugin, decides wh
                   local value = dialog:getFields()[1]
                   self.settings:updateSetting(SETTING.STORYGRAPH.SESSION_COOKIE, value)
                   UIManager:close(dialog)
+                  if menu_instance and menu_instance.updateItems then
+                    menu_instance:updateItems()
+                  end
                 end,
               },
             },
           },
         }
         UIManager:show(dialog)
+        dialog:onShowKeyboard()
       end,
     },
     {
       text = _("StoryGraph Remember Token"),
-      text_func = function()
+      mandatory_func = function()
         local set = self.settings:readSetting(SETTING.STORYGRAPH.REMEMBER_TOKEN)
         if not set or set == "" then set = legacy_config.remember_user_token end
-        return _("StoryGraph Remember Token") .. (set and set ~= "" and _(" (set)") or _(" (not set)"))
+        return (set and set ~= "") and _("Set") or _("Not set")
       end,
+      mandatory_dim = true,
       hold_callback = function()
         UIManager:show(InfoMessage:new {
           text = _("Value of the 'remember_user_token' cookie from a logged-in browser session. See \"How to get your cookies\" above."),
         })
       end,
-      callback = function()
+      callback = function(menu_instance)
         local MultiInputDialog = require("ui/widget/multiinputdialog")
         local dialog
         dialog = MultiInputDialog:new {
@@ -173,12 +182,16 @@ The session cookie expires periodically (StoryGraph, not this plugin, decides wh
                   local value = dialog:getFields()[1]
                   self.settings:updateSetting(SETTING.STORYGRAPH.REMEMBER_TOKEN, value)
                   UIManager:close(dialog)
+                  if menu_instance and menu_instance.updateItems then
+                    menu_instance:updateItems()
+                  end
                 end,
               },
             },
           },
         }
         UIManager:show(dialog)
+        dialog:onShowKeyboard()
       end,
     }
   }

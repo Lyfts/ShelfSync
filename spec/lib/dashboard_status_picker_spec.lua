@@ -14,6 +14,7 @@ package.loaded["shelfsync/lib/common/constants/providers"] = {
   { key = "two", label = "Two" },
 }
 
+local ICON = require("shelfsync/lib/common/constants/icons")
 local STATUS = require("shelfsync/lib/common/constants/status")
 local Dashboard = require("shelfsync/lib/common/ui/dashboard")
 
@@ -65,10 +66,17 @@ describe("Dashboard Reading status picker", function()
 
     local items = menus[1].item_table
     assert.equals("Reading status", menus[1].title)
-    assert.is_table(findItem(items, "All linked services"))
+    assert.equals("ShelfSync", menus[1].subtitle)
+    assert.is_false(menus[1].is_popout)
+    assert.is_true(menus[1].is_borderless)
+    assert.equals(20, menus[1].items_font_size)
+    assert.equals(16, menus[1].items_mandatory_font_size)
+    assert.equals("›", findItem(items, "All linked services").mandatory)
+    assert.is_true(findItem(items, "All linked services").mandatory_dim)
+    assert.equals("›", findItem(items, "Some linked services…").mandatory)
     assert.is_true(findItem(items, "Some linked services…").separator)
-    assert.equals("Currently Reading", findItem(items, "One").mandatory)
-    assert.equals("Currently Reading", findItem(items, "Two").mandatory)
+    assert.equals("Currently Reading  ›", findItem(items, "One").mandatory)
+    assert.equals("Currently Reading  ›", findItem(items, "Two").mandatory)
   end)
 
   it("opens statuses directly for the only active linked service", function()
@@ -116,6 +124,54 @@ describe("Dashboard Reading status picker", function()
     package.loaded["shelfsync/lib/common/ui/dashboard_view"] = original_view
     assert.matches("Link this book", view.primary_button.text)
     assert.matches("sign in under Connections", view.book_details)
+    for _, row in ipairs(view.reading_buttons) do
+      for _, button in ipairs(row) do
+        assert.is_false(button.enabled)
+      end
+    end
+  end)
+
+  it("shows Set up connections CTA when unlinked and no services are active", function()
+    local original_view = package.loaded["shelfsync/lib/common/ui/dashboard_view"]
+    local original_show = mocks.UIManager.show
+    local view
+    package.loaded["shelfsync/lib/common/ui/dashboard_view"] = { new = function(_, options) view = options; return options end }
+    mocks.UIManager.show = function() end
+    dashboard.app.ui.document.getProps = function() return { title = "Book" } end
+    dashboard.app.ui.document.getPageCount = function() return 200 end
+    for _, engine in pairs(dashboard.app.engines) do
+      engine.settings.bookLinked = function() return false end
+      engine.isActive = function() return false end
+    end
+    dashboard:show()
+    mocks.UIManager.show = original_show
+    package.loaded["shelfsync/lib/common/ui/dashboard_view"] = original_view
+    assert.equals(ICON.PLUG .. "  Set up connections", view.primary_button.text)
+    assert.matches("No active services yet", view.sync_details)
+    for _, row in ipairs(view.reading_buttons) do
+      for _, button in ipairs(row) do
+        assert.is_false(button.enabled)
+      end
+    end
+  end)
+
+  it("renders radio icons when item.radio is true and checkbox icons otherwise", function()
+    local selected, checked = "A", false
+    dashboard:_showMenu("Choices", {
+      { text = "Option A", radio = true, checked_func = function() return selected == "A" end },
+      { text = "Option B", radio = true, checked_func = function() return selected == "B" end },
+      { text = "Checkbox", checked_func = function() return checked end },
+    })
+    local items = menus[1].item_table
+    assert.equals(ICON.RADIO_CHECKED .. "  Option A", items[1].text)
+    assert.equals(ICON.RADIO_UNCHECKED .. "  Option B", items[2].text)
+    assert.equals(ICON.CHECKBOX_UNCHECKED .. "  Checkbox", items[3].text)
+
+    selected, checked = "B", true
+    menus[1]:updateItems()
+    assert.equals(ICON.RADIO_UNCHECKED .. "  Option A", items[1].text)
+    assert.equals(ICON.RADIO_CHECKED .. "  Option B", items[2].text)
+    assert.equals(ICON.CHECKBOX_CHECKED .. "  Checkbox", items[3].text)
   end)
 
   it("refreshes the open dashboard after sync finishes but does not reopen a closed one", function()
@@ -139,8 +195,8 @@ describe("Dashboard Reading status picker", function()
     end
     dashboard.app.engines.two.provider.findUserBookFor = function() return nil, "offline" end
     dashboard:_showStatusPicker()
-    assert.equals("Read", findItem(menus[1].item_table, "One").mandatory)
-    assert.equals("Currently Reading", findItem(menus[1].item_table, "Two").mandatory)
+    assert.equals("Read  ›", findItem(menus[1].item_table, "One").mandatory)
+    assert.equals("Currently Reading  ›", findItem(menus[1].item_table, "Two").mandatory)
   end)
 
   it("shows a loading message during status checks and closes it afterward", function()
@@ -231,7 +287,7 @@ describe("Dashboard Reading status picker", function()
       return { status_id = STATUS.STATUS.FINISHED }
     end
     dashboard:_showStatusPicker()
-    assert.equals("Currently Reading", findItem(menus[1].item_table, "One").mandatory)
+    assert.equals("Currently Reading  ›", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("ignores a refresh when the saved link table changes in place", function()
@@ -245,7 +301,7 @@ describe("Dashboard Reading status picker", function()
     end
     engine.settings.updateBookSetting = function() error("must not update the replacement link") end
     dashboard:_showStatusPicker()
-    assert.equals("Currently Reading", findItem(menus[1].item_table, "One").mandatory)
+    assert.equals("Currently Reading  ›", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("keeps a newer status set while the refresh waits", function()
@@ -256,7 +312,7 @@ describe("Dashboard Reading status picker", function()
       return { status_id = STATUS.STATUS.FINISHED }
     end
     dashboard:_showStatusPicker()
-    assert.equals("Paused", findItem(menus[1].item_table, "One").mandatory)
+    assert.equals("Paused  ›", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("sets one service's status from its own submenu", function()
@@ -269,7 +325,7 @@ describe("Dashboard Reading status picker", function()
     assert.equals(1, #set_calls)
     assert.equals(STATUS.STATUS.FINISHED, set_calls[1].status)
     assert.same({ one = true }, set_calls[1].selected)
-    assert.equals("Read", findItem(menus[1].item_table, "One").mandatory)
+    assert.equals("Read  ›", findItem(menus[1].item_table, "One").mandatory)
   end)
 
   it("sets all linked services at once", function()
@@ -296,5 +352,57 @@ describe("Dashboard Reading status picker", function()
     assert.equals(1, #set_calls)
     assert.is_false(set_calls[1].selected.one)
     assert.is_true(set_calls[1].selected.two)
+  end)
+
+  it("dims disabled items, adds submenu chevrons, and sets contextual subtitles", function()
+    local dynamic_enabled = false
+    dashboard:_showMenu("Test", {
+      { text = "Static disabled", enabled = false, sub_item_table = {} },
+      {
+        text = "Dynamic submenu",
+        enabled_func = function() return dynamic_enabled end,
+        unavailable_reason_func = function() return "Link first" end,
+        mandatory_func = function() return "Ready" end,
+        sub_item_table = {},
+      },
+      { text = "Plain submenu", sub_item_table_func = function() return {} end },
+    }, "My Book")
+
+    local menu = menus[1]
+    assert.is_false(menu.is_popout)
+    assert.is_true(menu.is_borderless)
+    assert.equals("My Book", menu.subtitle)
+
+    local items = menu.item_table
+    assert.is_true(items[1].dim)
+    assert.is_nil(items[1].mandatory)
+    assert.is_true(items[2].dim)
+    assert.equals("Link first", items[2].mandatory)
+    assert.equals("›", items[3].mandatory)
+    assert.is_true(items[3].mandatory_dim)
+
+    dynamic_enabled = true
+    menu:updateItems()
+    assert.is_nil(items[2].dim)
+    assert.equals("Ready  ›", items[2].mandatory)
+    assert.equals("›", items[3].mandatory)
+
+    -- Calling updateItems again must not double-append the chevron.
+    menu:updateItems()
+    assert.equals("Ready  ›", items[2].mandatory)
+  end)
+
+  it("passes contextual subtitles from dashboard menu callers", function()
+    dashboard.app.ui.document.getProps = function() return { title = "Dune" } end
+    dashboard.app.engines.one.settings.providerEnabled = function() return true end
+    dashboard.app.engines.one.api = { hasCredential = function() return true end }
+    dashboard.app.engines.two.settings.providerEnabled = function() return false end
+    dashboard.app.engines.two.api = { hasCredential = function() return true end }
+
+    dashboard:_openStatusPicker()
+    assert.equals("Dune", menus[1].subtitle)
+
+    dashboard:_showProvidersMenu()
+    assert.equals("1 of 2 connected", menus[2].subtitle)
   end)
 end)

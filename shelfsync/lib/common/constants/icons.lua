@@ -27,4 +27,18 @@ return {
   CHECKBOX_UNCHECKED = "\u{F096}",
   -- nf-fa-pause
   PAUSE = "\u{F04C}",
+  -- nf-fa-refresh
+  REFRESH = "\u{F021}",
+  -- nf-fa-sliders
+  SLIDERS = "\u{F1DE}",
+  -- nf-fa-cog
+  COG = "\u{F013}",
+  -- nf-fa-plug
+  PLUG = "\u{F1E6}",
+  -- nf-fa-info_circle
+  INFO = "\u{F05A}",
+  -- nf-fa-dot_circle_o
+  RADIO_CHECKED = "\u{F192}",
+  -- nf-fa-circle_o
+  RADIO_UNCHECKED = "\u{F10C}",
 }

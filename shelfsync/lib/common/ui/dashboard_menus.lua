@@ -3,40 +3,57 @@ local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
 
+local ICON = require("shelfsync/lib/common/constants/icons")
 local PROVIDERS = require("shelfsync/lib/common/constants/providers")
 local StatusMessage = require("shelfsync/lib/common/ui/status_message")
 
 local Menus = {}
 
+local function countAvailable(items)
+  local count = 0
+  for _index, item in ipairs(items) do
+    if item.enabled_func and item.enabled_func() then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 local function unavailableReason(engine)
-  if not engine.settings:providerEnabled() then return _("Enable under Connections > Enabled services") end
-  if not engine.api:hasCredential() then return _("Sign in under Connections > Accounts and sign in") end
+  if not engine.settings:providerEnabled() then return _("Enable under Connections") end
+  if not engine.api:hasCredential() then return _("Sign in under Connections") end
   if not engine:isActive() then return _("Service unavailable; check account settings or update ShelfSync") end
   if not engine.settings:bookLinked() then return _("Link this book first") end
 end
 
 function Menus.connections(app)
-  local enabled, accounts = {}, {}
+  local items = {}
   for _index, provider in ipairs(PROVIDERS) do
     local engine = app.engines[provider.key]
-    table.insert(enabled, {
-      text = _(provider.label),
-      checked_func = function() return engine.settings:providerEnabled() end,
-      callback = function() engine.settings:setProviderEnabled(not engine.settings:providerEnabled()) end,
-    })
-    table.insert(accounts, {
+    table.insert(items, {
       text = _(provider.label),
       mandatory_func = function()
-        return engine.api:hasCredential() and _("Credentials saved") or _("Sign in")
+        if not engine.settings:providerEnabled() then return _("Disabled") end
+        return engine.api:hasCredential() and _("Connected") or _("Sign in")
       end,
       mandatory_dim = true,
-      sub_item_table_func = function() return provider.account_ui.items(engine) end,
+      sub_item_table_func = function()
+        local sub = {
+          {
+            text = _("Enable ") .. _(provider.label),
+            checked_func = function() return engine.settings:providerEnabled() end,
+            callback = function() engine.settings:setProviderEnabled(not engine.settings:providerEnabled()) end,
+            separator = true,
+          },
+        }
+        for _item_index, account_item in ipairs(provider.account_ui.items(engine)) do
+          table.insert(sub, account_item)
+        end
+        return sub
+      end,
     })
   end
-  return {
-    { text = _("Enabled services"), sub_item_table = enabled },
-    { text = _("Accounts and sign in"), sub_item_table = accounts },
-  }
+  return items
 end
 
 function Menus.tracking(app)
@@ -52,6 +69,7 @@ function Menus.tracking(app)
     },
     {
       text = _("Disable tracking for all linked services"),
+      separator = true,
       callback = function()
         for _index, provider in ipairs(PROVIDERS) do
           local engine = app.engines[provider.key]
@@ -117,8 +135,24 @@ function Menus.bookOptions(app)
       })
     end
   end
+  local function countActiveLinked()
+    local count = 0
+    for _index, provider in ipairs(PROVIDERS) do
+      local engine = app.engines[provider.key]
+      if engine:isActive() and engine.settings:bookLinked() then
+        count = count + 1
+      end
+    end
+    return count
+  end
   return {
-    { text = _("Remove reading status from services"), sub_item_table_func = function()
+    {
+      text = ICON.TRASH .. "  " .. _("Remove reading status from services"),
+      mandatory_func = function()
+        return string.format(_("%d available"), countActiveLinked())
+      end,
+      mandatory_dim = true,
+      sub_item_table_func = function()
       local items = {}
       for _index, provider in ipairs(PROVIDERS) do
         local engine = app.engines[provider.key]
@@ -130,8 +164,11 @@ function Menus.bookOptions(app)
           callback = function() selected[provider.key] = not selected[provider.key] end,
         })
       end
+      if #items > 0 then
+        items[#items].separator = true
+      end
       table.insert(items, {
-        text = _("Remove from selected services"),
+        text = ICON.TRASH .. "  " .. _("Remove from selected services"),
         callback = function(menu)
           local document, targets, labels = app.ui.document, {}, {}
           local item_table = menu and menu.item_table
@@ -191,9 +228,30 @@ function Menus.bookOptions(app)
       })
       return items
     end },
-    { text = _("Change edition"), sub_item_table = editions },
-    { text = _("Jump to a service's position"), sub_item_table = positions },
-    { text = _("Service-specific book actions"), sub_item_table = exceptions },
+    {
+      text = ICON.OPEN_BOOK .. "  " .. _("Change edition"),
+      mandatory_func = function()
+        return string.format(_("%d available"), countAvailable(editions))
+      end,
+      mandatory_dim = true,
+      sub_item_table = editions,
+    },
+    {
+      text = ICON.BOOKMARK .. "  " .. _("Jump to a service's position"),
+      mandatory_func = function()
+        return string.format(_("%d available"), countAvailable(positions))
+      end,
+      mandatory_dim = true,
+      sub_item_table = positions,
+    },
+    {
+      text = ICON.SLIDERS .. "  " .. _("Service-specific book actions"),
+      mandatory_func = function()
+        return string.format(_("%d available"), countAvailable(exceptions))
+      end,
+      mandatory_dim = true,
+      sub_item_table = exceptions,
+    },
   }
 end
 
@@ -212,7 +270,7 @@ function Menus.settings(app)
     { text = _("Hardcover: Suggest a book"), enabled_func = function() return hardcover:isActive() end,
       callback = function() hardcover.provider:showRandomBookDialog() end },
   }
-  table.insert(items, { text = _("Service-specific options"), sub_item_table = options })
+  table.insert(items, { text = ICON.SLIDERS .. "  " .. _("Service-specific options"), sub_item_table = options })
   return items
 end
 

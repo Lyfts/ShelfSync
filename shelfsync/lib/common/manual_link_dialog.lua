@@ -65,6 +65,16 @@ function ManualLinkDialog:_unavailableReason(engine)
   return T(_("%1 is unavailable for book linking."), _(engine.label))
 end
 
+function ManualLinkDialog:_loadingItems(provider)
+  return {
+    {
+      title = T(_("Searching %1…"), _(provider.label)),
+      contributions = {},
+      unavailable = true,
+    },
+  }
+end
+
 function ManualLinkDialog:_showSearchError(provider, err)
   if err == "Unauthorized" then
     -- The provider's auth callback already opened its reauthentication help.
@@ -115,6 +125,8 @@ function ManualLinkDialog:selectProvider(key)
     return
   end
 
+  self:_setItems(provider, engine, self:_title(provider), self:_loadingItems(provider), nil)
+
   self.load_generation = (self.load_generation or 0) + 1
   local generation = self.load_generation
   Trapper:wrap(function()
@@ -155,6 +167,7 @@ function ManualLinkDialog:search(search_value)
 
   local key = provider.key
   local generation = self.load_generation
+  self:_setItems(provider, engine, self:_title(provider), self:_loadingItems(provider), search_value)
   Trapper:wrap(function()
     local books, err = engine.api:findBooks(search_value, nil, engine.user:getId())
     if generation ~= self.load_generation or not self.dialog or self.active_provider_key ~= key
@@ -268,9 +281,29 @@ function ManualLinkDialog:show(provider_key, callback, close_callback)
   self.search_value = nil
   self.provider_data = {}
 
-  local initial_provider = provider_key and self:_provider(provider_key)
+  local visible_providers = {}
+  for _provider_index, provider in ipairs(self.providers) do
+    local engine = self.engines[provider.key]
+    if provider.key == provider_key
+      or (engine and (engine.settings:providerEnabled() or engine.settings:bookLinked())) then
+      table.insert(visible_providers, provider)
+    end
+  end
+  if #visible_providers == 0 then
+    visible_providers = self.providers
+  end
+
+  local initial_provider
+  if provider_key then
+    for _provider_index, provider in ipairs(visible_providers) do
+      if provider.key == provider_key then
+        initial_provider = provider
+        break
+      end
+    end
+  end
   if not initial_provider then
-    for _provider_index, provider in ipairs(self.providers) do
+    for _provider_index, provider in ipairs(visible_providers) do
       local engine = self.engines[provider.key]
       if engine and engine:isActive() then
         initial_provider = provider
@@ -278,11 +311,11 @@ function ManualLinkDialog:show(provider_key, callback, close_callback)
       end
     end
   end
-  initial_provider = initial_provider or self.providers[1]
+  initial_provider = initial_provider or visible_providers[1]
   self.active_provider_key = initial_provider.key
 
   local tabs = {}
-  for _provider_index, provider in ipairs(self.providers) do
+  for _provider_index, provider in ipairs(visible_providers) do
     local current_provider = provider
     table.insert(tabs, {
       key = current_provider.key,

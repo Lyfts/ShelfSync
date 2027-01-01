@@ -26,6 +26,16 @@ function Dashboard:new(o)
   return setmetatable(o or {}, self)
 end
 
+function Dashboard:_currentBookTitle()
+  local document = self.app.ui and self.app.ui.document
+  if not document or not document.getProps then return nil end
+  local props = document:getProps() or {}
+  if type(props.title) == "string" and props.title ~= "" then
+    return props.title
+  end
+  return nil
+end
+
 function Dashboard:_linkedEngines()
   local linked = {}
   for _index, provider in ipairs(PROVIDERS) do
@@ -49,7 +59,7 @@ function Dashboard:show()
   self:_closeHome()
   local document = self.app.ui.document
   local title = _("No book open")
-  local author, progress_text, progress, needs_link
+  local author, progress_text, progress, needs_link, has_active_service
   local sync_details = _("Open a book to manage its reading and sync.")
   if document then
     local props = document:getProps() or {}
@@ -67,6 +77,13 @@ function Dashboard:show()
     end
     local linked = self:_linkedEngines()
     needs_link = #linked == 0
+    has_active_service = false
+    for _index, provider in ipairs(PROVIDERS) do
+      if self.app.engines[provider.key]:isActive() then
+        has_active_service = true
+        break
+      end
+    end
     local names, status, mixed, unknown, tracking, saved_tracking = {}, nil, false, false, 0, 0
     for _index, engine in ipairs(linked) do
       table.insert(names, engine.label)
@@ -83,8 +100,13 @@ function Dashboard:show()
       end
     end
     local lines = {}
-    table.insert(lines, #names > 0 and (_("Linked: ") .. table.concat(names, ", "))
-      or _("No services linked yet. Link this book to get started; sign in under Connections if needed."))
+    if #names > 0 then
+      table.insert(lines, _("Linked: ") .. table.concat(names, ", "))
+    elseif not has_active_service then
+      table.insert(lines, _("No active services yet. Enable a service and sign in under Connections to get started."))
+    else
+      table.insert(lines, _("No services linked yet. Link this book to get started; sign in under Connections if needed."))
+    end
     if #names > 0 then
       local state = mixed and _("Mixed statuses") or (unknown and _("Some statuses unknown"))
         or (status and STATUS.STATUS_NAME[status] and _(STATUS.STATUS_NAME[status]))
@@ -102,21 +124,33 @@ function Dashboard:show()
   local primary_button, reading_buttons
   if document then
     local sync_button = {
-      text = ICON.CHECKMARK .. "  " .. _("Sync progress"),
+      text = ICON.REFRESH .. "  " .. _("Sync progress"),
+      enabled = not needs_link,
       callback = function() self:_syncNow() end,
     }
     local link_button = {
       text = ICON.LINK .. "  " .. _("Link or relink"),
+      enabled = true,
       callback = function() self:_showLinkPicker() end,
     }
-    primary_button = needs_link and {
-      text = ICON.LINK .. "  " .. _("Link this book"),
-      callback = function() self:_showLinkPicker() end,
-    } or sync_button
+    if needs_link and not has_active_service then
+      primary_button = {
+        text = ICON.PLUG .. "  " .. _("Set up connections"),
+        callback = function() self:_showProvidersMenu() end,
+      }
+    elseif needs_link then
+      primary_button = {
+        text = ICON.LINK .. "  " .. _("Link this book"),
+        callback = function() self:_showLinkPicker() end,
+      }
+    else
+      primary_button = sync_button
+    end
     reading_buttons = {
       {
         {
           text = ICON.OPEN_BOOK .. "  " .. _("Edit progress"),
+          enabled = not needs_link,
           callback = function()
             SharedProgress:new {
               ui = self.app.ui,
@@ -128,6 +162,7 @@ function Dashboard:show()
         },
         {
           text = ICON.BOOKMARK .. "  " .. _("Reading status"),
+          enabled = not needs_link,
           callback = function() self:_showStatusPicker() end,
         },
       },
@@ -135,16 +170,19 @@ function Dashboard:show()
         needs_link and sync_button or link_button,
         {
           text = ICON.STAR .. "  " .. _("Write a review"),
+          enabled = not needs_link,
           callback = function() self.app.review_menu:show() end,
         },
       },
       {
         {
-          text = _("Automatic tracking"),
+          text = ICON.CHECKMARK .. "  " .. _("Automatic tracking"),
+          enabled = not needs_link,
           callback = function() self:_showTrackingMenu() end,
         },
         {
-          text = _("Book options"),
+          text = ICON.SLIDERS .. "  " .. _("Book options"),
+          enabled = not needs_link,
           callback = function() self:_showBookOptions() end,
         },
       },
@@ -152,13 +190,13 @@ function Dashboard:show()
   end
   local management_buttons = {
     {
-      { text = _("Connections"), callback = function() self:_showProvidersMenu() end },
-      { text = _("Settings"), callback = function() self:_showSettingsMenu() end },
+      { text = ICON.PLUG .. "  " .. _("Connections"), callback = function() self:_showProvidersMenu() end },
+      { text = ICON.COG .. "  " .. _("Settings"), callback = function() self:_showSettingsMenu() end },
     },
   }
   if not document then
     table.insert(management_buttons, {
-      { text = _("About"), callback = function() self:_showAbout() end },
+      { text = ICON.INFO .. "  " .. _("About"), callback = function() self:_showAbout() end },
     })
   end
   dialog = View:new {
@@ -328,7 +366,11 @@ function Dashboard:_openStatusPicker()
 
   if #linked == 1 then
     local provider = linked[1]
-    self:_showMenu(_("Reading status") .. " — " .. _(provider.label), self:_statusItems({ [provider.key] = true }))
+    self:_showMenu(
+      _("Reading status") .. " — " .. _(provider.label),
+      self:_statusItems({ [provider.key] = true }),
+      self:_currentBookTitle()
+    )
     return
   end
 
@@ -366,7 +408,7 @@ function Dashboard:_openStatusPicker()
       end,
     })
   end
-  self:_showMenu(_("Reading status"), items)
+  self:_showMenu(_("Reading status"), items, self:_currentBookTitle())
 end
 
 function Dashboard:_showLinkPicker()
@@ -375,7 +417,18 @@ function Dashboard:_showLinkPicker()
 end
 
 function Dashboard:_showProvidersMenu()
-  self:_showMenu(_("Connections"), DashboardMenus.connections(self.app))
+  local connected_count = 0
+  for _index, provider in ipairs(PROVIDERS) do
+    local engine = self.app.engines[provider.key]
+    if engine and engine.settings:providerEnabled() and engine.api:hasCredential() then
+      connected_count = connected_count + 1
+    end
+  end
+  self:_showMenu(
+    _("Connections"),
+    DashboardMenus.connections(self.app),
+    string.format(_("%d of %d connected"), connected_count, #PROVIDERS)
+  )
 end
 
 function Dashboard:_showTrackingMenu()
@@ -383,15 +436,15 @@ function Dashboard:_showTrackingMenu()
     UIManager:show(InfoMessage:new { text = _("Link this book to a service first."), icon = "notice-warning" })
     return
   end
-  self:_showMenu(_("Automatic tracking"), DashboardMenus.tracking(self.app))
+  self:_showMenu(_("Automatic tracking"), DashboardMenus.tracking(self.app), self:_currentBookTitle())
 end
 
 function Dashboard:_showBookOptions()
-  self:_showMenu(_("Book options"), DashboardMenus.bookOptions(self.app))
+  self:_showMenu(_("Book options"), DashboardMenus.bookOptions(self.app), self:_currentBookTitle())
 end
 
 function Dashboard:_showSettingsMenu()
-  self:_showMenu(_("ShelfSync settings"), DashboardMenus.settings(self.app))
+  self:_showMenu(_("ShelfSync settings"), DashboardMenus.settings(self.app), _("ShelfSync"))
 end
 
 function Dashboard:_showAbout()
@@ -420,7 +473,7 @@ github.com/Lyfts/ShelfSync]],
   })
 end
 
-function Dashboard:_showMenu(title, item_table)
+function Dashboard:_showMenu(title, item_table, subtitle)
   self:_closeHome()
 
   local Menu = require("ui/widget/menu")
@@ -428,12 +481,15 @@ function Dashboard:_showMenu(title, item_table)
     for _index, item in ipairs(items or {}) do
       if not item._shelfsync_prepared then
         local original_text, original_func = item.text, item.text_func
+        item._shelfsync_original_dim = item.dim
         item._shelfsync_original_mandatory = item.mandatory
         item._shelfsync_original_mandatory_dim = item.mandatory_dim
         if item.checked_func then
+          local checked_icon = item.radio and ICON.RADIO_CHECKED or ICON.CHECKBOX_CHECKED
+          local unchecked_icon = item.radio and ICON.RADIO_UNCHECKED or ICON.CHECKBOX_UNCHECKED
           item.text_func = function()
             local label = original_func and original_func() or original_text or ""
-            return (item.checked_func() and ICON.CHECKBOX_CHECKED or ICON.CHECKBOX_UNCHECKED) .. "  " .. label
+            return (item.checked_func() and checked_icon or unchecked_icon) .. "  " .. label
           end
         end
         item._shelfsync_prepared = true
@@ -441,17 +497,32 @@ function Dashboard:_showMenu(title, item_table)
       if item.text_func then
         item.text = item.text_func()
       end
+      local is_disabled = item.enabled == false or (item.enabled_func and not item.enabled_func())
+      item.dim = is_disabled and true or item._shelfsync_original_dim
       if item.enabled_func and not item.enabled_func() then
         item.mandatory = item.unavailable_reason_func and item.unavailable_reason_func() or _("Unavailable")
         item.mandatory_dim = true
       elseif item.mandatory_func then
         item.mandatory = item.mandatory_func()
-        if item.mandatory_dim == nil then
+        if item._shelfsync_original_mandatory_dim ~= nil then
+          item.mandatory_dim = item._shelfsync_original_mandatory_dim
+        else
           item.mandatory_dim = true
         end
-      elseif item.enabled_func then
+      else
         item.mandatory = item._shelfsync_original_mandatory
         item.mandatory_dim = item._shelfsync_original_mandatory_dim
+      end
+      local is_submenu = item.sub_item_table ~= nil or item.sub_item_table_func ~= nil
+      if is_submenu and not is_disabled then
+        if type(item.mandatory) == "string" and item.mandatory ~= "" then
+          if not item.mandatory:match("›$") then
+            item.mandatory = item.mandatory .. "  ›"
+          end
+        else
+          item.mandatory = "›"
+          item.mandatory_dim = true
+        end
       end
     end
   end
@@ -460,8 +531,12 @@ function Dashboard:_showMenu(title, item_table)
   local menu
   menu = Menu:new {
     title = title,
+    subtitle = subtitle or _("ShelfSync"),
+    is_popout = false,
+    is_borderless = true,
     items_per_page = 10,
-    items_font_size = 22,
+    items_font_size = 20,
+    items_mandatory_font_size = 16,
     item_table = item_table,
     onMenuSelect = function(menu_instance, item)
       if item.enabled == false or (item.enabled_func and not item.enabled_func(menu_instance)) then

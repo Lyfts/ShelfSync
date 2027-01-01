@@ -271,7 +271,10 @@ function ReviewMenu:_buttons(review, entries)
     stars[#stars + 1] = {
       id = "star_" .. value,
       text_func = function()
-        return (review.rating or 0) >= value and ICON.STAR or EMPTY_STAR
+        local rating = review.rating or 0
+        if rating >= value then return ICON.STAR end
+        if rating >= value - 0.5 then return ICON.HALF_STAR end
+        return EMPTY_STAR
       end,
       font_size = 30,
       callback = function()

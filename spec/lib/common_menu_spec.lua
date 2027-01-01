@@ -65,7 +65,8 @@ describe("CommonMenu version check frequency", function()
     assert.equals(1, menu_instance.updated)
     assert.equals(1, closed) -- only SpinWidget's own close, not a second one
     assert.is_true(item.keep_menu_open)
-    assert.equals("Check frequency: 7 day(s)", item.text_func())
+    assert.equals("7 day(s)", item.mandatory_func())
+    assert.is_true(item.mandatory_dim)
   end)
 end)
 
@@ -104,5 +105,48 @@ describe("CommonMenu session-end tracking settings", function()
     items[4].callback(menu_instance)
     assert.is_true(settings:syncOnSessionEnd())
     assert.equals(1, refreshed)
+  end)
+end)
+
+describe("CommonMenu mandatory value labels", function()
+  local settings, menu
+
+  before_each(function()
+    mocks.reset()
+    settings = StoryGraphSettings:new("/settings/storygraph.lua", nil)
+    menu = CommonMenu:new { settings = settings, app = {} }
+  end)
+
+  it("formats tracking interval values via right-aligned mandatory_func", function()
+    local items = menu:getTrackingSubMenuItems()
+    local freq, pct, pages = items[6], items[8], items[10]
+
+    assert.equals("Track frequency", freq.text)
+    assert.is_true(freq.mandatory_dim)
+    assert.equals(settings:trackFrequency() .. " min", freq.mandatory_func())
+
+    assert.equals("Progress interval", pct.text)
+    assert.is_true(pct.mandatory_dim)
+    assert.equals(settings:trackPercentageInterval() .. "%", pct.mandatory_func())
+
+    assert.equals("Edition page interval", pages.text)
+    assert.is_true(pages.mandatory_dim)
+    assert.equals(settings:trackPageStep() .. " pages", pages.mandatory_func())
+
+    settings:setTrackMethod(SETTING.TRACK.PAGES)
+    settings.trackByPages = function() return false end
+    assert.equals("Fallback: %", pages.mandatory_func())
+  end)
+
+  it("formats auto-link skip types via right-aligned mandatory_func", function()
+    local items = menu:getAutoLinkSubMenuItems()
+    local skip = items[4]
+
+    assert.equals("Never link automatically", skip.text)
+    assert.is_true(skip.mandatory_dim)
+    assert.equals("none", skip.mandatory_func())
+
+    settings:setAutolinkSkipTypes("cbz, cbr")
+    assert.equals("cbz, cbr", skip.mandatory_func())
   end)
 end)

@@ -1,5 +1,6 @@
 require("spec.support.koreader_mocks")
 
+local ICON = require("shelfsync/lib/common/constants/icons")
 local UIManager = require("ui/uimanager")
 local SpinWidget = { value = 1 }
 SpinWidget.__index = SpinWidget
@@ -48,16 +49,38 @@ describe("Dashboard service controls", function()
   end)
 
   it("keeps account access available for disabled services", function()
-    local sections = Menus.connections(app)
-    local accounts = sections[2].sub_item_table
-    assert.equals("Account", accounts[2].sub_item_table_func()[1].text)
-    local enabled = sections[1].sub_item_table
-    enabled[2].callback()
+    local items = Menus.connections(app)
+    assert.equals(2, #items)
+    assert.equals("One", items[1].text)
+    assert.equals("Two", items[2].text)
+    assert.equals("Disabled", items[2].mandatory_func())
+
+    local sub = items[2].sub_item_table_func()
+    assert.equals("Enable Two", sub[1].text)
+    assert.is_true(sub[1].separator)
+    assert.is_false(sub[1].checked_func())
+    assert.equals("Account", sub[2].text)
+
+    sub[1].callback()
     assert.is_true(states.two.enabled)
+    assert.is_true(sub[1].checked_func())
+  end)
+
+  it("reports connection status for each service", function()
+    local items = Menus.connections(app)
+    assert.equals("Connected", items[1].mandatory_func())
+    assert.equals("Disabled", items[2].mandatory_func())
+
+    app.engines.one.api.hasCredential = function() return false end
+    assert.equals("Sign in", items[1].mandatory_func())
+
+    states.one.enabled = false
+    assert.equals("Disabled", items[1].mandatory_func())
   end)
 
   it("changes tracking only for active linked services", function()
     local items = Menus.tracking(app)
+    assert.is_true(items[2].separator)
     items[1].callback()
     assert.is_true(states.one.tracking)
     assert.is_false(states.two.tracking)
@@ -83,7 +106,12 @@ describe("Dashboard service controls", function()
     app.common_menu = CommonMenu:new {
       settings = StoryGraphSettings:new("/settings/storygraph.lua", nil), app = app,
     }
-    local tracking = Menus.settings(app)[1].sub_item_table_func()
+    local settings_items = Menus.settings(app)
+    assert.equals(ICON.REFRESH .. "  Progress tracking settings", settings_items[1].text)
+    assert.equals(ICON.LINK .. "  Auto Book Link", settings_items[2].text)
+    assert.is_true(settings_items[2].separator)
+    assert.equals(ICON.SLIDERS .. "  Service-specific options", settings_items[#settings_items].text)
+    local tracking = settings_items[1].sub_item_table_func()
     local found = false
     for _, item in ipairs(tracking) do
       if item.text == "Sync only when a reading session ends" then found = true end
@@ -99,7 +127,17 @@ describe("Dashboard service controls", function()
       assert.equals(engine, received)
       return { { text = "Service-only option" } }
     end
-    local action_rows = Menus.bookOptions(app)[4].sub_item_table
+    local top = Menus.bookOptions(app)
+    assert.equals(ICON.TRASH .. "  Remove reading status from services", top[1].text)
+    assert.equals("1 available", top[1].mandatory_func())
+    assert.equals(ICON.OPEN_BOOK .. "  Change edition", top[2].text)
+    assert.equals("0 available", top[2].mandatory_func())
+    assert.equals(ICON.BOOKMARK .. "  Jump to a service's position", top[3].text)
+    assert.equals("1 available", top[3].mandatory_func())
+    assert.equals(ICON.SLIDERS .. "  Service-specific book actions", top[4].text)
+    assert.equals("1 available", top[4].mandatory_func())
+
+    local action_rows = top[4].sub_item_table
     assert.equals(1, #action_rows)
     local options = action_rows[1].sub_item_table_func()
     assert.is_true(cached)
@@ -107,8 +145,16 @@ describe("Dashboard service controls", function()
     assert.equals("Service-only option", options[1].text)
   end)
 
+  it("separates provider checkboxes from the remove action inside book options", function()
+    local items = Menus.bookOptions(app)[1].sub_item_table_func()
+    assert.is_nil(items[1].separator)
+    assert.is_true(items[2].separator)
+    assert.equals(ICON.TRASH .. "  Remove from selected services", items[3].text)
+  end)
+
   it("removes only selected services and reports partial failures", function()
-    local UIManager = require("ui/uimanager")
+    local ICON = require("shelfsync/lib/common/constants/icons")
+local UIManager = require("ui/uimanager")
     local original_show, message = UIManager.show
     UIManager.show = function(_, dialog) message = dialog.text end
     app.ui = { document = { file = "/book.epub" } }
@@ -136,7 +182,8 @@ describe("Dashboard service controls", function()
   end)
 
   it("does not remove a replacement link after confirmation was shown", function()
-    local UIManager = require("ui/uimanager")
+    local ICON = require("shelfsync/lib/common/constants/icons")
+local UIManager = require("ui/uimanager")
     local original_show, confirm, removed = UIManager.show, nil, false
     UIManager.show = function() end
     app.ui = { document = { file = "/book.epub" } }

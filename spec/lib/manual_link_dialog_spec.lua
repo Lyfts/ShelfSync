@@ -42,7 +42,15 @@ local LINK_FIELDS = {
 }
 
 local function makeEngine(key)
-  local state = { linked = false, active = true, linked_book_id = nil, searches = {}, seed_calls = 0, linked_books = {} }
+  local state = {
+    linked = false,
+    active = true,
+    provider_enabled = true,
+    linked_book_id = nil,
+    searches = {},
+    seed_calls = 0,
+    linked_books = {},
+  }
   local engine = {
     label = key,
     enabled = true,
@@ -51,7 +59,7 @@ local function makeEngine(key)
       bookLinked = function() return state.linked end,
       getLinkedBookId = function() return state.linked_book_id end,
       getLinkedEditionId = function() return state.linked_edition_id end,
-      providerEnabled = function() return true end,
+      providerEnabled = function() return state.provider_enabled end,
       updateBookSetting = function(_, file, change)
         table.insert(state.linked_books, { file = file, change = change })
         state.linked = false
@@ -272,5 +280,83 @@ describe("ManualLinkDialog provider tabs", function()
     widget.tab_callback("storygraph")
     assert.is_false(unlink_action.enabled_func())
     assert.matches("Not linked on", status.text_func())
+  end)
+
+  it("omits disabled unlinked providers from tabs and falls back to all providers when none qualify", function()
+    local engines, states = makeEngines()
+    for _, provider in ipairs(providers) do
+      states[provider.key].provider_enabled = false
+      states[provider.key].active = false
+    end
+    states.hardcover.provider_enabled = true
+    states.hardcover.active = true
+    states.fable.linked = true
+
+    local dialog = ManualLinkDialog:new {
+      providers = providers, engines = engines, ui = { document = { file = "/books/test.epub" } },
+    }
+    dialog:show(nil)
+
+    local widget = shown[1]
+    assert.equals(2, #widget.tab_items)
+    assert.equals("hardcover", widget.tab_items[1].key)
+    assert.equals("fable", widget.tab_items[2].key)
+    assert.equals("hardcover", widget.active_tab)
+
+    -- Passing a disabled, unlinked provider_key keeps that tab visible and active.
+    dialog:show("goodreads")
+    local requested_widget = shown[2]
+    assert.equals(3, #requested_widget.tab_items)
+    assert.equals("hardcover", requested_widget.tab_items[1].key)
+    assert.equals("goodreads", requested_widget.tab_items[2].key)
+    assert.equals("fable", requested_widget.tab_items[3].key)
+    assert.equals("goodreads", requested_widget.active_tab)
+
+    -- When every provider is disabled and unlinked, fall back to showing all tabs.
+    states.hardcover.provider_enabled = false
+    states.hardcover.active = false
+    states.fable.linked = false
+    dialog:show(nil)
+    local fallback_widget = shown[3]
+    assert.equals(#providers, #fallback_widget.tab_items)
+    assert.equals("storygraph", fallback_widget.active_tab)
+  end)
+
+  it("shows a searching placeholder before uncached tab and manual search results arrive", function()
+    local engines, states = makeEngines()
+    local observed_tab_items, observed_search_items, observed_search_value
+    local original_find_options = engines.goodreads.provider.findBookOptions
+    local original_find_books = engines.goodreads.api.findBooks
+    local widget
+
+    engines.goodreads.provider.findBookOptions = function(self_provider, already_linked)
+      observed_tab_items = widget.items
+      return original_find_options(self_provider, already_linked)
+    end
+    engines.goodreads.api.findBooks = function(self_api, query, edition_id, user_id)
+      observed_search_items = widget.items
+      observed_search_value = widget.search_value
+      return original_find_books(self_api, query, edition_id, user_id)
+    end
+
+    local dialog = ManualLinkDialog:new {
+      providers = providers, engines = engines, ui = { document = { file = "/books/test.epub" } },
+    }
+    dialog:show("storygraph")
+    widget = shown[1]
+
+    widget.tab_callback("goodreads")
+    assert.equals(1, #observed_tab_items)
+    assert.is_true(observed_tab_items[1].unavailable)
+    assert.matches("Searching", observed_tab_items[1].title)
+    assert.equals("goodreads-seed", widget.items[1].book_id)
+
+    widget.search_callback("Dune")
+    assert.equals(1, #observed_search_items)
+    assert.is_true(observed_search_items[1].unavailable)
+    assert.matches("Searching", observed_search_items[1].title)
+    assert.equals("Dune", observed_search_value)
+    assert.equals("goodreads-result", widget.items[1].book_id)
+    assert.same({ "Dune" }, states.goodreads.searches)
   end)
 end)

@@ -13,6 +13,115 @@ local OAuthClient = require("shelfsync/lib/hardcover/oauth_client")
 local DeviceAuthDialog = {}
 DeviceAuthDialog.__index = DeviceAuthDialog
 
+local InlineAuthDialog
+
+local function getInlineAuthDialogClass()
+  if InlineAuthDialog then return InlineAuthDialog end
+
+  local Blitbuffer = require("ffi/blitbuffer")
+  local ButtonTable = require("ui/widget/buttontable")
+  local CenterContainer = require("ui/widget/container/centercontainer")
+  local FocusManager = require("ui/widget/focusmanager")
+  local Font = require("ui/font")
+  local FrameContainer = require("ui/widget/container/framecontainer")
+  local Geom = require("ui/geometry")
+  local Size = require("ui/size")
+  local TextBoxWidget = require("ui/widget/textboxwidget")
+  local TitleBar = require("ui/widget/titlebar")
+  local VerticalGroup = require("ui/widget/verticalgroup")
+  local VerticalSpan = require("ui/widget/verticalspan")
+
+  InlineAuthDialog = FocusManager:extend {}
+
+  function InlineAuthDialog:init()
+    local Screen = Device.screen
+    local screen_w = Screen:getWidth()
+    local screen_h = Screen:getHeight()
+    local qr_size = math.min(math.floor(math.min(screen_w, screen_h) * 0.45), Screen:scaleBySize(260))
+    local dialog_width = math.floor(math.min(screen_w, screen_h) * 0.85)
+    local content_width = math.max(qr_size, dialog_width - 2 * Size.padding.large - 2 * Size.border.window)
+
+    local title_bar = TitleBar:new {
+      width = content_width,
+      align = "center",
+      with_bottom_line = true,
+      title = _("Sign in to Hardcover"),
+      title_shrink_font_to_fit = true,
+      show_parent = self,
+    }
+
+    local qr_widget = self.qr_widget_class:new {
+      text = self.qr_uri,
+      width = qr_size,
+      height = qr_size,
+    }
+
+    local info_box = TextBoxWidget:new {
+      text = self.info_text,
+      face = Font:getFace("smallinfofont"),
+      alignment = "center",
+      width = content_width,
+    }
+
+    local button_table = ButtonTable:new {
+      width = content_width,
+      buttons = {
+        {
+          {
+            text = _("Cancel"),
+            callback = function()
+              if self.on_cancel then self.on_cancel() end
+            end,
+          },
+        },
+      },
+      zero_sep = true,
+      show_parent = self,
+    }
+    self.layout = {}
+    self:mergeLayoutInVertical(button_table)
+
+    local frame = FrameContainer:new {
+      radius = Size.radius.window,
+      background = Blitbuffer.COLOR_WHITE,
+      bordersize = Size.border.window,
+      padding = Size.padding.large,
+      VerticalGroup:new {
+        align = "center",
+        title_bar,
+        VerticalSpan:new { width = Size.padding.large },
+        qr_widget,
+        VerticalSpan:new { width = Size.padding.large },
+        info_box,
+        VerticalSpan:new { width = Size.padding.large },
+        button_table,
+      },
+    }
+
+    self[1] = CenterContainer:new {
+      dimen = Geom:new { w = screen_w, h = screen_h },
+      frame,
+    }
+
+    self.key_events.Close = { { "Back" } }
+  end
+
+  function InlineAuthDialog:onShow()
+    UIManager:setDirty(self, "ui")
+  end
+
+  function InlineAuthDialog:onCloseWidget()
+    UIManager:setDirty(nil, "ui")
+  end
+
+  function InlineAuthDialog:onClose()
+    if self.on_cancel then self.on_cancel() end
+    return true
+  end
+
+  return InlineAuthDialog
+end
+
 function DeviceAuthDialog:new()
   return setmetatable({}, self)
 end
@@ -89,12 +198,36 @@ end
 function DeviceAuthDialog:_buildDialog(device_auth)
   local verification_uri = device_auth.verification_uri or "https://hardcover.app/link"
   local qr_uri = device_auth.verification_uri_complete or verification_uri
+  local info_text = T(
+    _("Go to:\n%1\n\nand enter this code:\n\n%2\n\nWaiting for approval…"),
+    verification_uri,
+    device_auth.user_code or ""
+  )
+
+  local function on_cancel()
+    self.cancelled = true
+    if self.dialog and self.dialog.dismiss_callback then
+      self.dialog.dismiss_callback()
+    elseif self.dialog then
+      UIManager:close(self.dialog)
+      self.dialog = nil
+    end
+  end
+
+  local ok, QRWidget = pcall(require, "ui/widget/qrwidget")
+  if ok and QRWidget then
+    local DialogClass = getInlineAuthDialogClass()
+    self.dialog = DialogClass:new {
+      qr_widget_class = QRWidget,
+      qr_uri = qr_uri,
+      info_text = info_text,
+      on_cancel = on_cancel,
+    }
+    return
+  end
+
   self.dialog = ButtonDialog:new {
-    title = T(
-      _("Go to:\n%1\n\nand enter this code:\n\n%2\n\nWaiting for approval…"),
-      verification_uri,
-      device_auth.user_code or ""
-    ),
+    title = info_text,
     dismissable = false,
     buttons = {
       {
@@ -116,12 +249,7 @@ function DeviceAuthDialog:_buildDialog(device_auth)
       {
         {
           text = _("Cancel"),
-          callback = function()
-            self.cancelled = true
-            if self.dialog and self.dialog.dismiss_callback then
-              self.dialog.dismiss_callback()
-            end
-          end,
+          callback = on_cancel,
         },
       },
     },
