@@ -49,6 +49,7 @@ end
 -- just because there's no existing user_book_reads entry yet.
 local Hardcover = setmetatable({
   allows_new_read = true,
+  requires_remote_page_count = true,
   -- A book findUserBook finds no status for isn't on the user's shelves,
   -- rather than possibly on a page that loaded without them (Goodreads).
   has_reliable_status = true,
@@ -153,7 +154,7 @@ function Hardcover:linkBook(book, link_method)
     -- could replace one it already has (e.g. Read).
     logger.warn("Hardcover: Couldn't check the book's status, not adding it to Currently Reading: " .. formatApiError(lookup_error))
     UIManager:show(InfoMessage:new {
-      text = _("Linked, but couldn't check the book's status on Hardcover, so it wasn't marked as Currently Reading automatically. Use \"Update status\" to set it manually."),
+      text = _("Linked, but couldn't check the book's status on Hardcover, so it wasn't marked as Currently Reading automatically. Use \"Reading status\" to set it manually."),
       icon = "notice-warning",
     })
   elseif book.book_id and not self.state.book_status.status_id then
@@ -173,7 +174,7 @@ function Hardcover:linkBook(book, link_method)
       logger.warn("Hardcover: Failed to automatically mark book as Currently Reading on Hardcover: " .. formatApiError(status_error))
       self.state.book_status = added or {}
       UIManager:show(InfoMessage:new {
-        text = _("Linked, but couldn't automatically mark the book as Currently Reading on Hardcover. Use \"Update status\" to set it manually."),
+        text = _("Linked, but couldn't automatically mark the book as Currently Reading on Hardcover. Use \"Reading status\" to set it manually."),
         icon = "notice-warning",
       })
     end

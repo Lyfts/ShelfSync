@@ -58,7 +58,7 @@ function JournalDialog:init()
 
   local journal_self = self
   local confirm_bypass = false
-  self.save_callback = function() 
+  self.save_callback = function()
     local remote_val = journal_self.remote_percent or 0
     local current_pct
     local total_local_pages = journal_self.page_mapper.ui.document:getPageCount()

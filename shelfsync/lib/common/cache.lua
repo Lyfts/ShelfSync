@@ -161,24 +161,28 @@ end
 -- chose (see serializeUpdate).
 function Cache:queueBookStatus(filename, status, callback, interactive)
   local book_id = self.settings:readBookSetting(filename, "book_id")
-  logger.info(self.settings.sidecar_key .. ": status " .. tostring(status) .. " chosen, interactive=" .. tostring(interactive))
+  logger.info(tostring(self.settings.sidecar_key) .. ": status " .. tostring(status) .. " chosen, interactive=" .. tostring(interactive))
   self:serializeUpdate(function(wifi_error)
-    local saved = false
-    if tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id) then
-      local pending = status ~= STATUS.FINISHED
-        and self.settings.pending_updates:get(filename, self.settings:readBookSettings(filename))
-      if pending then
-        self.settings.pending_updates:clearFinished(filename, pending)
+    local ok, saved = pcall(function()
+      local saved = false
+      if tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id) then
+        local pending = status ~= STATUS.FINISHED
+          and self.settings.pending_updates:get(filename, self.settings:readBookSettings(filename))
+        if pending then
+          self.settings.pending_updates:clearFinished(filename, pending)
+        end
+        if status ~= STATUS.FINISHED then
+          self.settings.pending_updates:clearFinishedElsewhere(filename, book_id)
+        end
+        if not wifi_error then
+          if interactive then StatusMessage.step(self.wifi.label, _("Updating status…")) end
+          saved = self:updateBookStatus(filename, status)
+        end
       end
-      if status ~= STATUS.FINISHED then
-        self.settings.pending_updates:clearFinishedElsewhere(filename, book_id)
-      end
-      if not wifi_error then
-        if interactive then StatusMessage.step(self.wifi.label, _("Updating status…")) end
-        saved = self:updateBookStatus(filename, status)
-      end
-    end
-    logger.info(self.settings.sidecar_key .. ": status " .. tostring(status) .. " saved=" .. tostring(saved))
+      return saved
+    end)
+    if not ok then logger.warn("Could not send queued book status: " .. tostring(saved)); saved = false end
+    logger.info(tostring(self.settings.sidecar_key) .. ": status " .. tostring(status) .. " saved=" .. tostring(saved))
     if callback then callback(saved, wifi_error or (not saved and self:failureReason()) or nil) end
     -- After the result's been shown, as it's reported under it.
     if saved and status == STATUS.READING then self:onReading(filename, interactive and "after" or nil) end
@@ -195,34 +199,38 @@ function Cache:queueBookRemoval(filename, callback, interactive)
     return tostring(self.settings:readBookSetting(filename, "book_id")) == tostring(book_id)
   end
   self:serializeUpdate(function(wifi_error)
-    local removed = false
-    local pending = book_id and linked()
-      and self.settings.pending_updates:get(filename, self.settings:readBookSettings(filename))
-    if pending then
-      self.settings.pending_updates:clearProgress(filename, pending)
-      self.settings.pending_updates:clearFinished(filename, pending)
-    end
-    if book_id and linked() then
-      self.settings.pending_updates:clearFinishedElsewhere(filename, book_id)
-    end
-    if not wifi_error and book_id and self.settings:providerEnabled() and linked() then
-      if interactive then StatusMessage.step(self.wifi.label, _("Removing status…")) end
-      local status, err = self.provider:findUserBookFor(self.settings:readBookSettings(filename))
-      if not err and status and status.id and self.settings:providerEnabled() and linked() then
-        if self.api:removeRead(status.id) and linked() then
-          self.state.book_status = {}
-          self.state.locally_finished_book_id = nil
-          -- Known to have no status there until another is read or set, so
-          -- closing the book doesn't queue its position.
-          self.state.removed_status = self.state.book_status
-          -- And so isn't marked Currently Reading again by opening "Update
-          -- status" (see queueReadingIfNoStatus).
-          self.state.removed_book_id = tostring(book_id)
-          self:_endReading(filename, book_id)
-          removed = true
+    local ok, removed = pcall(function()
+      local removed = false
+      local pending = book_id and linked()
+        and self.settings.pending_updates:get(filename, self.settings:readBookSettings(filename))
+      if pending then
+        self.settings.pending_updates:clearProgress(filename, pending)
+        self.settings.pending_updates:clearFinished(filename, pending)
+      end
+      if book_id and linked() then
+        self.settings.pending_updates:clearFinishedElsewhere(filename, book_id)
+      end
+      if not wifi_error and book_id and self.settings:providerEnabled() and linked() then
+        if interactive then StatusMessage.step(self.wifi.label, _("Removing status…")) end
+        local status, err = self.provider:findUserBookFor(self.settings:readBookSettings(filename))
+        if not err and status and status.id and self.settings:providerEnabled() and linked() then
+          if self.api:removeRead(status.id) and linked() then
+            self.state.book_status = {}
+            self.state.locally_finished_book_id = nil
+            -- Known to have no status there until another is read or set, so
+            -- closing the book doesn't queue its position.
+            self.state.removed_status = self.state.book_status
+            -- And so isn't marked Currently Reading again by opening "Update
+            -- status" (see queueReadingIfNoStatus).
+            self.state.removed_book_id = tostring(book_id)
+            self:_endReading(filename, book_id)
+            removed = true
+          end
         end
       end
-    end
+      return removed
+    end)
+    if not ok then logger.warn("Could not send queued book removal: " .. tostring(removed)); removed = false end
     if callback then callback(removed, wifi_error or (not removed and self:failureReason()) or nil) end
     if interactive then self:finishRequest() end
   end, interactive)

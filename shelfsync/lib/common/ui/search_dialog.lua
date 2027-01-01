@@ -1,12 +1,17 @@
+local Blitbuffer = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
+local FrameContainer = require("ui/widget/container/framecontainer")
 local Device = require("device")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
+local ButtonTable = require("ui/widget/buttontable")
 local SearchMenu = require("shelfsync/lib/common/ui/search_menu")
 local Size = require("ui/size")
+local VerticalGroup = require("ui/widget/verticalgroup")
 local UIManager = require("ui/uimanager")
+local TitleBar = require("ui/widget/titlebar")
 local _ = require("gettext")
 local _t = require("shelfsync/lib/common/table_util")
 
@@ -24,6 +29,11 @@ local BookSearchDialog = InputContainer:extend {
   left_icon = nil,
   search_value = nil,
   close_callback = nil,
+  tab_items = nil,
+  tab_callback = nil,
+  active_tab = nil,
+  footer_items = nil,
+  dashboard_style = false,
 }
 
 function BookSearchDialog:createListItem(book, active_item)
@@ -51,13 +61,15 @@ function BookSearchDialog:createListItem(book, active_item)
     info = book.users_read_count .. " reads"
   end
 
-  local active = active_item and (book.book_id == active_item.book_id)
+  local active = active_item and ((active_item.edition_id and book.edition_id == active_item.edition_id)
+    or (not active_item.edition_id and active_item.book_id and book.book_id == active_item.book_id))
 
   local result = {
+    source_book = book,
     title = title,
     mandatory = info,
     mandatory_dim = true,
-    file = "book-" .. book.book_id,
+    file = "book-" .. tostring(book.book_id or "unavailable"),
     book_id = book.book_id,
     book_uuid = book.book_uuid or book.uuid,
     edition_format = book.edition_format,
@@ -147,9 +159,14 @@ function BookSearchDialog:init()
     }
   end
 
-  self.width = self.width or Screen:getWidth() - Screen:scaleBySize(50)
-  self.width = math.min(self.width, Screen:scaleBySize(600))
-  self.height = Screen:getHeight() - Screen:scaleBySize(50)
+  if self.dashboard_style then
+    self.width = Screen:getWidth()
+    self.height = Screen:getHeight()
+  else
+    self.width = self.width or Screen:getWidth() - Screen:scaleBySize(50)
+    self.width = math.min(self.width, Screen:scaleBySize(600))
+    self.height = Screen:getHeight() - Screen:scaleBySize(50)
+  end
 
   local left_icon, left_icon_callback
   if self.search_callback then
@@ -159,19 +176,89 @@ function BookSearchDialog:init()
     left_icon = self.left_icon
     left_icon_callback = self.left_icon_callback
   end
+
+  local header
+  if self.dashboard_style then
+    header = TitleBar:new {
+      width = self.width,
+      title = self.title or _("Select book"),
+      subtitle = _("Link or relink"),
+      with_bottom_line = true,
+      left_icon = left_icon,
+      left_icon_tap_callback = left_icon_callback,
+      close_callback = function() self:onClose() end,
+      show_parent = self,
+    }
+    self.header = header
+  end
+
+  local tab_button_table
+  if self.tab_items and #self.tab_items > 0 then
+    local tab_rows = {}
+    local row = {}
+    for i, tab in ipairs(self.tab_items) do
+      local current_tab = tab
+      local is_active = self.active_tab == current_tab.key
+      table.insert(row, {
+        id = current_tab.key,
+        height = self.dashboard_style and Screen:scaleBySize(44) or nil,
+        font_size = self.dashboard_style and 16 or nil,
+        font_bold = is_active,
+        background = is_active and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE,
+        text_func = function()
+          return current_tab.text_func and current_tab.text_func() or current_tab.text
+        end,
+        callback = function()
+          if self.tab_callback then
+            self.tab_callback(current_tab.key)
+          end
+        end,
+      })
+      if #row == 3 or i == #self.tab_items then
+        table.insert(tab_rows, row)
+        row = {}
+      end
+    end
+
+    tab_button_table = ButtonTable:new {
+      width = self.width,
+      buttons = tab_rows,
+      zero_sep = true,
+      show_parent = self,
+    }
+  end
+
+  local footer_button_table
+  if self.footer_items and #self.footer_items > 0 then
+    footer_button_table = ButtonTable:new {
+      width = self.width,
+      buttons = { self.footer_items },
+      zero_sep = true,
+      show_parent = self,
+    }
+  end
+
+  local fixed_height = (tab_button_table and tab_button_table:getSize().h or 0)
+    + (footer_button_table and footer_button_table:getSize().h or 0)
+    + (header and header:getSize().h or 0)
+    + (not self.dashboard_style and (tab_button_table or footer_button_table)
+      and 2 * Size.span.vertical_default or 0)
+
   self.menu = SearchMenu:new {
+    no_title = self.dashboard_style,
     single_line = false,
     multilines_show_more_text = true,
     title = self.title or "Select book",
     fullscreen = true,
     item_table = self:parseItems(self.items, self.active_item),
     width = self.width,
-    height = self.height,
+    height = math.max(Screen:scaleBySize(self.dashboard_style and 70 or 140), self.height - fixed_height),
+    is_popout = not tab_button_table,
     title_bar_left_icon = left_icon,
     onLeftButtonTap = left_icon_callback,
     onMenuSelect = function(menu, book)
-      if self.select_book_cb then
-        self.select_book_cb(book)
+      if self.select_book_cb and not (book.source_book and book.source_book.unavailable) then
+        self.select_book_cb(book.source_book or book)
       end
     end,
     close_callback = function()
@@ -181,9 +268,27 @@ function BookSearchDialog:init()
 
   self.items = nil
 
+  local content = VerticalGroup:new { align = "center", width = self.width }
+  if header then table.insert(content, header) end
+  if tab_button_table and self.dashboard_style then table.insert(content, tab_button_table) end
+  table.insert(content, self.menu)
+  if tab_button_table then
+    if not self.dashboard_style then table.insert(content, tab_button_table) end
+    self.tab_button_table = tab_button_table
+  end
+  if footer_button_table then
+    table.insert(content, footer_button_table)
+    self.footer_button_table = footer_button_table
+  end
+
+  self.content = FrameContainer:new {
+    bordersize = 0, padding = 0,
+    background = self.dashboard_style and Blitbuffer.COLOR_WHITE or nil,
+    content,
+  }
   self.container = CenterContainer:new {
     dimen = Screen:getSize(),
-    self.menu,
+    self.content,
   }
 
   self.menu.show_parent = self
@@ -226,6 +331,9 @@ end
 
 function BookSearchDialog:setTitle(title)
   self.menu.title = title
+  if self.header and title and self.header.setTitle then
+    self.header:setTitle(title)
+  end
 end
 
 function BookSearchDialog:onClose()
@@ -240,7 +348,7 @@ function BookSearchDialog:onClose()
 end
 
 function BookSearchDialog:onTapClose(arg, ges)
-  if ges.pos:notIntersectWith(self.movable.dimen) then
+  if self.content and self.content.dimen and ges.pos:notIntersectWith(self.content.dimen) then
     self:onClose()
   end
   return true
@@ -252,7 +360,7 @@ function BookSearchDialog:parseItems(items, active_item)
   end)
 end
 
-function BookSearchDialog:setItems(title, items, active_item)
+function BookSearchDialog:setItems(title, items, active_item, search_value)
   if self.menu.halt_image_loading then
     self.menu.halt_image_loading()
   end
@@ -267,11 +375,47 @@ function BookSearchDialog:setItems(title, items, active_item)
       end
     end
   end
+  if self.header and title and self.header.setTitle then
+    self.header:setTitle(title)
+  end
   self.menu:switchItemTable(title, new_item_table)
+  self.search_value = search_value
+end
+
+function BookSearchDialog:setActiveTab(key)
+  self.active_tab = key
+  if self.tab_button_table then
+    for _, tab in ipairs(self.tab_items) do
+      local button = self.tab_button_table:getButtonById(tab.key)
+      if button then
+        local is_active = key == tab.key
+        button.font_bold = is_active
+        button.text_font_bold = is_active
+        button.background = is_active and Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE
+        if button.frame then
+          button.frame.background = button.background
+        end
+        local label = tab.text_func and tab.text_func() or tab.text
+        button:setText(label, button.width)
+      end
+    end
+    if self.footer_button_table then
+      for _, item in ipairs(self.footer_items) do
+        local button = item.id and self.footer_button_table:getButtonById(item.id)
+        if button then
+          if item.text_func then button:setText(item.text_func(), button.width) end
+          if item.enabled_func and button.enableDisable then
+            button:enableDisable(item.enabled_func())
+          end
+        end
+      end
+    end
+    UIManager:setDirty(self, "ui")
+  end
 end
 
 function BookSearchDialog:onTap(_, ges)
-  if ges.pos:notIntersectWith(self[1][1].dimen) then
+  if self.content and self.content.dimen and ges.pos:notIntersectWith(self.content.dimen) then
     -- Tap outside closes widget
     self:onClose()
     return true

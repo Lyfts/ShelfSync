@@ -69,7 +69,7 @@ function LibraryThing:linkBook(book, link_method)
   if lookup_error then
     logger.warn("LibraryThing: Couldn't check the book's status, not adding it to Currently reading: " .. tostring(lookup_error))
     UIManager:show(InfoMessage:new {
-      text = _("Linked, but couldn't check the book's status on LibraryThing, so it wasn't added to Currently reading automatically. Use \"Update status\" to set it manually.")
+      text = _("Linked, but couldn't check the book's status on LibraryThing, so it wasn't added to Currently reading automatically. Use \"Reading status\" to set it manually.")
         .. "\n\n" .. tostring(lookup_error),
       icon = "notice-warning",
     })
@@ -82,7 +82,7 @@ function LibraryThing:linkBook(book, link_method)
       logger.warn("LibraryThing: Failed to add book to Currently reading: " .. tostring(err))
       self.state.book_status = added or status
       UIManager:show(InfoMessage:new {
-        text = _("Linked, but couldn't add the book to Currently reading on LibraryThing. Use \"Update status\" to set it manually."),
+        text = _("Linked, but couldn't add the book to Currently reading on LibraryThing. Use \"Reading status\" to set it manually."),
         icon = "notice-warning",
       })
     end

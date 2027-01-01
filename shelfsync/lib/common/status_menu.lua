@@ -18,7 +18,7 @@ end
 -- Whether opening the submenu should mark the book Currently Reading: it
 -- has no known status, the user didn't just remove it, and KOReader hasn't
 -- marked it finished (which may still be waiting to be sent).
-local function wantsReading(menu, filename)
+function StatusMenu.wantsReading(menu, filename)
   local status = menu.state.book_status
   if status.status_id or status.shelved or status.shelf then return false end
   local book_id = menu.settings:readBookSetting(filename, "book_id")
@@ -57,7 +57,7 @@ function StatusMenu.subItems(menu, status_name)
       end
     end)
   end
-  if filename and menu:isActive() and wantsReading(menu, filename) then
+  if filename and menu:isActive() and StatusMenu.wantsReading(menu, filename) then
     menu.dialog_manager:maybeConfirm({
       text = ("This book has no known status. Check it, and mark the book as %s if it has none?")
         :format(status_name[STATUS.READING]),

@@ -41,7 +41,7 @@ function Pagebound:linkBook(book, link_method)
   if lookup_error then
     logger.warn("Pagebound: Couldn't check the book's status, not adding it to Currently Reading: " .. tostring(lookup_error))
     UIManager:show(InfoMessage:new {
-      text = _("Linked, but couldn't check the book's status on Pagebound, so it wasn't added to Currently Reading automatically. Use \"Update status\" to set it manually."),
+      text = _("Linked, but couldn't check the book's status on Pagebound, so it wasn't added to Currently Reading automatically. Use \"Reading status\" to set it manually."),
       icon = "notice-warning",
     })
   elseif not status.status_id then
@@ -53,7 +53,7 @@ function Pagebound:linkBook(book, link_method)
       logger.warn("Pagebound: Failed to add book as Currently Reading")
       self.state.book_status = added or {}
       UIManager:show(InfoMessage:new {
-        text = _("Linked, but couldn't add the book to Currently Reading on Pagebound. Use \"Update status\" to set it manually."),
+        text = _("Linked, but couldn't add the book to Currently Reading on Pagebound. Use \"Reading status\" to set it manually."),
         icon = "notice-warning",
       })
     end
@@ -78,7 +78,17 @@ end
 -- page count is used if Pagebound has none, defaults to the open document.
 function Pagebound:getRemoteProgress(status, update_type, filename)
   if update_type == "pages" then
-    return tonumber(status and status.current_page) or 0
+    local page = tonumber(status and status.current_page)
+    if page then return page end
+    local percent = tonumber(status and status.progress)
+    local total = tonumber(status and (status.total_page_count or status.page_count))
+    if not total or total <= 0 then
+      total = tonumber(self.settings:pages(filename))
+    end
+    if percent and total and total > 0 then
+      return math.ceil(percent * total / 100)
+    end
+    return 0
   end
 
   local method = status and status.progress_method
@@ -121,7 +131,7 @@ end
 
 -- `status` defaults to the open book's cached one; queued updates for other
 -- books pass their own, plus the time of a queued finish or progress update.
-function Pagebound:pushProgress(current_read, value, update_type, filename, status, finished_at)
+function Pagebound:pushProgress(current_read, value, update_type, filename, status, finished_at, manual)
   local book_id = self.settings:readBookSetting(filename, "book_id")
   if not book_id then
     return nil, "No linked book found on Pagebound"
@@ -136,7 +146,7 @@ function Pagebound:pushProgress(current_read, value, update_type, filename, stat
   local current_page
   if update_type == "pages" then
     current_page = tonumber(value)
-  elseif self.ui and self.ui.document and self.ui.document.file == filename and self.page_mapper then
+  elseif not manual and self.ui and self.ui.document and self.ui.document.file == filename and self.page_mapper then
     local local_page = self.ui:getCurrentPage()
     local document_pages = self.ui.document:getPageCount()
     if local_page and document_pages and document_pages > 0 then

@@ -135,13 +135,14 @@ function DialogManager:journalEntryForm(text, document, page, remote_pages, init
   local total_pages = document:getPageCount()
 
   local sync_by_pages = self.settings:syncByRemotePages()
-  if not initial_percent then
+  if not initial_percent and page then
     if sync_by_pages then
       initial_percent = self.page_mapper:getMappedPage(page, total_pages, remote_pages)
     else
       initial_percent = math.floor((page / total_pages) * 100 + 0.5)
     end
   end
+  initial_percent = initial_percent or 0
 
   -- Augment text with location info
   local include_location = (event_type == "quote") or (self.settings:readSetting(SETTING.SHARED.INCLUDE_LOCATION_IN_NOTES) == true)

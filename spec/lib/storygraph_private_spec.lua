@@ -5,7 +5,7 @@ end }
 package.loaded["shelfsync/lib/storygraph/api"] = nil
 local Api = require("shelfsync/lib/storygraph/api")
 package.loaded["ui/widget/spinwidget"] = package.loaded["ui/widget/spinwidget"] or {}
-local Menu = require("shelfsync/lib/storygraph/menu")
+local BookActions = require("shelfsync/lib/storygraph/book_actions")
 
 local function page(target)
   return '<meta name="csrf-token" content="token">'
@@ -59,12 +59,12 @@ describe("StoryGraph private books", function()
 
   it("updates the privacy menu only after a successful request", function()
     local state = { book_status = { id = "abc", is_private = false } }
-    local menu = Menu:new({ state = state, api = { setPrivate = function(_, id, private)
+    local menu = { state = state, api = { setPrivate = function(_, id, private)
       assert.equals("abc", id); assert.is_true(private); return true
-    end }, settings = {}, dialog_manager = {} })
+    end }, settings = {}, dialog_manager = {} }
     menu.isActive = function() return true end
     local item
-    for _, candidate in ipairs(menu:getStatusSubMenuItems()) do
+    for _, candidate in ipairs(BookActions.items(menu)) do
       if candidate.text == "Private" then item = candidate end
     end
     assert.is_true(item.enabled_func())

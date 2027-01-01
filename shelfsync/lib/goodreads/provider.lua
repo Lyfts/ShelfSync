@@ -44,7 +44,7 @@ function Goodreads:linkBook(book, link_method)
   if lookup_error then
     logger.warn("Goodreads: Couldn't check the book's status, not adding it to Currently Reading: " .. tostring(lookup_error))
     UIManager:show(InfoMessage:new {
-      text = _("Linked, but couldn't check the book's status on Goodreads, so it wasn't marked as Currently Reading automatically. Use \"Update status\" to set it manually."),
+      text = _("Linked, but couldn't check the book's status on Goodreads, so it wasn't marked as Currently Reading automatically. Use \"Reading status\" to set it manually."),
       icon = "notice-warning",
     })
   elseif not self.state.book_status.status_id and not self.state.book_status.shelved then
@@ -56,7 +56,7 @@ function Goodreads:linkBook(book, link_method)
       logger.warn("Goodreads: Failed to automatically mark book as Currently Reading on Goodreads")
       self.state.book_status = added or {}
       UIManager:show(InfoMessage:new {
-        text = _("Linked, but couldn't automatically mark the book as Currently Reading on Goodreads. Use \"Update status\" to set it manually."),
+        text = _("Linked, but couldn't automatically mark the book as Currently Reading on Goodreads. Use \"Reading status\" to set it manually."),
         icon = "notice-warning",
       })
     end

@@ -114,6 +114,26 @@ describe("Review composer", function()
     assert.equals(0, cached)
   end)
 
+  it("renders full, half, and empty stars for quarter-star ratings", function()
+    local ICON = require("shelfsync/lib/common/constants/icons")
+    local EMPTY_STAR = "\u{2606}"
+    composer:show()
+
+    composer.review.rating = 3.5
+    local rendered_half = {}
+    for i = 1, 5 do
+      rendered_half[i] = control("star_" .. i).text_func()
+    end
+    assert.same({ ICON.STAR, ICON.STAR, ICON.STAR, ICON.HALF_STAR, EMPTY_STAR }, rendered_half)
+
+    composer.review.rating = 3.25
+    local rendered_quarter = {}
+    for i = 1, 5 do
+      rendered_quarter[i] = control("star_" .. i).text_func()
+    end
+    assert.same({ ICON.STAR, ICON.STAR, ICON.STAR, EMPTY_STAR, EMPTY_STAR }, rendered_quarter)
+  end)
+
   it("preserves drafts on close and clears them for another book", function()
     composer:show()
     composer.review.text = "A draft"

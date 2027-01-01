@@ -69,14 +69,20 @@ end
 
 function SyncEngine:disable()
   self.enabled = false
-  if self.menu then
-    self.menu.enabled = false
-  end
   self:registerHighlight()
 end
 
 function SyncEngine:onLink()
   if not self:isActive() then return end
+
+  if self.manual_link_dialog then
+    self.manual_link_dialog:show(self.provider_key, function(provider, book)
+      if book then
+        UIManager:show(Notification:new { text = _("Linked to: ") .. book.title .. " (" .. provider.label .. ")" })
+      end
+    end)
+    return
+  end
 
   self.provider:showLinkBookDialog(false, function(book)
     UIManager:show(Notification:new {
@@ -105,7 +111,7 @@ function SyncEngine:onStopTrack()
   })
 end
 
-function SyncEngine:onPullPosition()
+function SyncEngine:onPullPosition(on_jump)
   if not self:isActive() then return end
   if not self.ui.document or not self.settings:bookLinked() then return end
 
@@ -155,6 +161,7 @@ function SyncEngine:onPullPosition()
         self.ui:handleEvent(Event:new("GotoPage", target_page))
         self.state.book_status = status
         self.state.locally_finished_book_id = nil
+        if on_jump then on_jump() end
       end,
     })
   end)
@@ -390,7 +397,6 @@ function SyncEngine:onSettingsChanged(field, change, _original_value)
     if auth_setting_changed then
       if change and change ~= "" and not self.enabled then
         self.enabled = true
-        self.menu.enabled = true
         self.api.last_auth_warning = nil
         UIManager:show(Notification:new {
           text = _(self.label .. " syncing re-enabled"),
@@ -464,9 +470,19 @@ end
 -- `superseded`, if given, is called when it's the update's turn, and returns
 -- whether it's no longer to be sent (see sendProgressNow). An update with it
 -- wasn't asked for by itself, so it's kept if it fails, even with a `callback`.
-function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, update_type, superseded)
+function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, update_type, superseded, manual, confirmed_remote)
   update_type = update_type or "percentage"
   self.page_update_pending = false
+
+  local completed = false
+  if manual and callback then
+    local finish = callback
+    callback = function(...)
+      if completed then return end
+      completed = true
+      finish(...)
+    end
+  end
 
   -- Manual (immediate) updates have a caller waiting on feedback; background/throttled
   -- updates are expected to skip silently, so only report a reason for the former.
@@ -481,7 +497,7 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
     return bail(_(self.label .. " is disabled"))
   end
 
-  if not self:syncFileUpdates(filename) then
+  if not manual and not self:syncFileUpdates(filename) then
     self.settings:debugLog(self.label .. ": _handlePageUpdate - sync disabled for file, skipping")
     return bail(_("Sync is disabled for this book"))
   end
@@ -516,10 +532,13 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
   end
 
   local generation = self.page_update_generation
-  local book = self:_syncedBook(filename)
+  local book = manual and self.settings:readBookSettings(filename) or self:_syncedBook(filename)
+  if not book or not book.book_id then
+    return bail(_("Book is no longer linked on " .. self.label))
+  end
   local book_id, edition_id = book.book_id, book.edition_id
   local function sameBook()
-    local linked = self:_syncedBook(filename)
+    local linked = manual and self.settings:readBookSettings(filename) or self:_syncedBook(filename)
     if linked and tostring(linked.book_id) == tostring(book_id)
         and tostring(linked.edition_id) == tostring(edition_id) then
       return linked
@@ -586,8 +605,14 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
       queue()
       return bail(wifi_error)
     end
-    local pending = self.settings.pending_updates:get(filename, self:_syncedBook(filename))
-    local result, reason, skipped = self.provider:pushProgress(current_read, value, update_type, filename)
+    if manual and confirmed_remote then
+      local remote = self.provider:getRemoteProgress(self.state.book_status, update_type, filename)
+      if remote and value < remote and remote > confirmed_remote then
+        return callback(nil, "progress_advanced", remote)
+      end
+    end
+    local pending = self.settings.pending_updates:get(filename, sameBook())
+    local result, reason, skipped = self.provider:pushProgress(current_read, value, update_type, filename, nil, nil, manual)
     if result then
       -- Sent, even if it's been cancelled since (e.g. by a suspend), so
       -- closing the book doesn't queue it again.
@@ -633,7 +658,14 @@ function SyncEngine:_handlePageUpdate(filename, value, immediate, callback, upda
 
   local immediate_update = function()
     if not currentBook() then return bail(_("Progress update cancelled")) end
-    self.cache:serializeUpdate(update)
+    self.cache:serializeUpdate(function(wifi_error)
+      if not manual then return update(wifi_error) end
+      local ok, err = xpcall(function() update(wifi_error) end, debug.traceback)
+      if not ok then
+        logger.warn(self.label .. ": manual progress update failed: " .. tostring(err))
+        bail(_("Could not update reading progress"))
+      end
+    end, manual)
   end
 
   if immediate then
@@ -1042,6 +1074,88 @@ function SyncEngine:onResume()
   if will_restart then
     UIManager:scheduleIn(2, self.startReadCache, self)
   end
+end
+
+function SyncEngine:getProgressTarget(local_page, document_pages)
+  local_page, document_pages = tonumber(local_page), tonumber(document_pages)
+  if not local_page or not document_pages or document_pages <= 0 then
+    return nil, nil, _("Local page count is unavailable")
+  end
+  local remote_pages = tonumber(self.settings:pages())
+  if remote_pages and remote_pages <= 0 then remote_pages = nil end
+  if self.provider.requires_remote_page_count and not remote_pages then
+    return nil, nil, _("The linked edition page count is unavailable")
+  end
+  local percent, mapped = self.page_mapper:getRemotePagePercent(local_page, document_pages, remote_pages)
+  if self.settings:syncByRemotePages() and remote_pages and mapped ~= nil then
+    return mapped, "pages", remote_pages
+  end
+  return math.floor((percent or 0) * 100 + 0.5), "percentage", remote_pages
+end
+
+function SyncEngine:updateProgressValue(callback, value, update_type, confirmed_remote, expected_book)
+  local document = self.ui.document
+  if not document then
+    if callback then callback(nil, _("No book active")) end
+    return
+  end
+  local function sameBook()
+    local book = self.settings:readBookSettings(document.file)
+    return self.ui.document == document and book and (not expected_book
+      or tostring(book.book_id) == tostring(expected_book.book_id)
+        and tostring(book.edition_id) == tostring(expected_book.edition_id))
+  end
+  local function send()
+    if expected_book and not sameBook() then
+      if callback then callback(nil, _("Book changed before the update was sent")) end
+      return
+    end
+    local remote = confirmed_remote or self.provider:getRemoteProgress(self.state.book_status, update_type, document.file)
+    self:_handlePageUpdate(document.file, value, true, callback, update_type, nil, true, remote)
+  end
+  if self.state.book_status and self.state.book_status.status_id then
+    send()
+    return
+  end
+  -- The editor can open before the remote status has loaded. Sending without
+  -- one fails for providers that need an active reading session, so fetch it
+  -- here rather than blocking the editor on a serial status lookup at open.
+  self.cache:serializeUpdate(function(wifi_error)
+    if wifi_error then
+      if callback then callback(nil, wifi_error) end
+      return
+    end
+    if self.ui.document ~= document or expected_book and not sameBook() then
+      if callback then callback(nil, _("Book changed before the update was sent")) end
+      return
+    end
+    if not (self.state.book_status and self.state.book_status.status_id) then
+      local ok, refresh_error = pcall(self.cache.cacheUserBook, self.cache)
+      if not ok or refresh_error then
+        if callback then callback(nil, _("Could not fetch book information from " .. self.label)) end
+        return
+      end
+      if self.ui.document ~= document or expected_book and not sameBook() then
+        if callback then callback(nil, _("Book changed before the update was sent")) end
+        return
+      end
+    end
+    send()
+  end, true)
+end
+
+function SyncEngine:updateProgressAtLocalPage(callback, local_page)
+  local document = self.ui.document
+  if not document then
+    if callback then callback(nil, _("No book active")) end
+    return
+  end
+  local value, update_type, err = self:getProgressTarget(local_page, document:getPageCount())
+  if value == nil then
+    if callback then callback(nil, err) end
+    return
+  end
+  self:updateProgressValue(callback, value, update_type)
 end
 
 -- Local `page` as the progress value and update_type that get sent.

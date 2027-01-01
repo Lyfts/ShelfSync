@@ -901,11 +901,11 @@ function ListMenu:_recalculateDimen()
   self.portrait_mode = Screen:getWidth() <= Screen:getHeight()
   -- Find out available height from other UI elements made in Menu
   self.others_height = 0
-  if self.title_bar then -- Menu:init() has been done
+  if self.title_bar or self.no_title then -- Menu:init() has been done
     if not self.is_borderless then
       self.others_height = self.others_height + 2
     end
-    if not self.no_title then
+    if not self.no_title and self.title_bar then
       self.others_height = self.others_height + self.title_bar.dimen.h
     end
     if self.page_info then
@@ -919,7 +919,7 @@ function ListMenu:_recalculateDimen()
     self.page_recalc_needed_next_time = true
     -- Also remember original position (and focused_path), which will be changed by
     -- Menu/FileChooser to a probably wrong value
-    self.itemnum_orig = self.path_items[self.path]
+    self.itemnum_orig = self.path_items and self.path_items[self.path]
     self.focused_path_orig = self.focused_path
   end
   local available_height = self.inner_dimen.h - self.others_height - Size.line.thin

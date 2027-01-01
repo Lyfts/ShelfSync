@@ -98,7 +98,7 @@ function Fable:linkBook(book, link_method)
   if lookup_error then
     logger.warn("Fable: Couldn't check the book's status, not adding it to Currently Reading: " .. tostring(lookup_error))
     UIManager:show(InfoMessage:new {
-      text = _("Linked, but couldn't check the book's status on Fable, so it wasn't marked as Currently Reading automatically. Use \"Update status\" to set it manually."),
+      text = _("Linked, but couldn't check the book's status on Fable, so it wasn't marked as Currently Reading automatically. Use \"Reading status\" to set it manually."),
       icon = "notice-warning",
     })
   elseif not self.state.book_status.status_id then
@@ -110,7 +110,7 @@ function Fable:linkBook(book, link_method)
       logger.warn("Fable: Failed to automatically mark book as Currently Reading on Fable")
       self.state.book_status = added or {}
       UIManager:show(InfoMessage:new {
-        text = _("Linked, but couldn't automatically mark the book as Currently Reading on Fable. Use \"Update status\" to set it manually."),
+        text = _("Linked, but couldn't automatically mark the book as Currently Reading on Fable. Use \"Reading status\" to set it manually."),
         icon = "notice-warning",
       })
     end
@@ -143,6 +143,10 @@ function Fable:getRemoteProgress(status, update_type, filename)
   return self:_remoteProgress(status, update_type, filename) or 0
 end
 
+function Fable:isRemoteProgressUnknown(status, update_type, filename)
+  return self:_remoteProgress(status, update_type, filename) == nil
+end
+
 function Fable:getRemotePercent(status)
   local progress = status and status.reading_progress
   if not progress then return nil end
@@ -156,7 +160,7 @@ end
 -- value reaches its known total, same as Goodreads (Fable's
 -- reading_progress response has no percent_finished-style field to key this
 -- off of instead).
-function Fable:pushProgress(_current_read, value, update_type, filename)
+function Fable:pushProgress(_current_read, value, update_type, filename, _status, _finished_at, manual)
   local book_id = self.settings:readBookSetting(filename, "book_id")
   if not book_id then
     return nil, "No linked book found on Fable"
@@ -164,17 +168,19 @@ function Fable:pushProgress(_current_read, value, update_type, filename)
 
   local pages = update_type == "pages"
     and self.settings:readBookSetting(filename, "pages")
-  -- Compare immediately before the write, including queued updates, because
-  -- the position cached when the book opened may now be out of date.
-  local progress, err = self.api:findReadingProgress(book_id)
-  if not progress then return nil, err end
-  local current = { id = book_id, book_id = book_id, status_id = FABLE.STATUS.READING, reading_progress = progress }
-  local remote = self:_remoteProgress(current, update_type, filename)
-  if remote == nil then
-    return nil, "Fable did not return a usable reading position"
-  end
-  if value < remote then
-    return current, _("Reading progress on Fable is already ahead"), true
+  if not manual then
+    -- Compare immediately before the write, including queued updates, because
+    -- the position cached when the book opened may now be out of date.
+    local progress, err = self.api:findReadingProgress(book_id)
+    if not progress then return nil, err end
+    local current = { id = book_id, book_id = book_id, status_id = FABLE.STATUS.READING, reading_progress = progress }
+    local remote = self:_remoteProgress(current, update_type, filename)
+    if remote == nil then
+      return nil, "Fable did not return a usable reading position"
+    end
+    if value < remote then
+      return current, _("Reading progress on Fable is already ahead"), true
+    end
   end
   local result = self.api:updateProgress(book_id, value, update_type, pages)
   if not result then

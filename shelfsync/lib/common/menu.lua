@@ -14,6 +14,7 @@ local Notification = require("ui/widget/notification")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 
+local ICON = require("shelfsync/lib/common/constants/icons")
 local SETTING = require("shelfsync/lib/common/constants/settings")
 
 local CommonMenu = {}
@@ -103,9 +104,11 @@ The update is sent when you close the book or put the device to sleep. There's n
       end
     },
     {
-      text_func = function()
-        return "Every " .. self.settings:trackFrequency() .. " minutes"
+      text = _("Track frequency"),
+      mandatory_func = function()
+        return self.settings:trackFrequency() .. " " .. _("min")
       end,
+      mandatory_dim = true,
       enabled_func = function()
         return trackingEnabled() and self.settings:trackByTime()
       end,
@@ -140,9 +143,11 @@ The update is sent when you close the book or put the device to sleep. There's n
       end
     },
     {
-      text_func = function()
-        return "Every " .. self.settings:trackPercentageInterval() .. " percent completed"
+      text = _("Progress interval"),
+      mandatory_func = function()
+        return self.settings:trackPercentageInterval() .. "%"
       end,
+      mandatory_dim = true,
       enabled_func = function()
         return trackingEnabled() and self.settings:trackByProgress()
       end,
@@ -177,12 +182,14 @@ The update is sent when you close the book or put the device to sleep. There's n
       end
     },
     {
-      text_func = function()
+      text = _("Edition page interval"),
+      mandatory_func = function()
         if self.settings:trackMethod() == SETTING.TRACK.PAGES and not self.settings:trackByPages() then
-          return _("No page count for this book's linked edition — falling back to progress %")
+          return _("Fallback: %")
         end
-        return "Every " .. self.settings:trackPageStep() .. " pages completed"
+        return self.settings:trackPageStep() .. " " .. _("pages")
       end,
+      mandatory_dim = true,
       enabled_func = function()
         return trackingEnabled() and self.settings:trackByPages()
       end,
@@ -242,10 +249,12 @@ function CommonMenu:getAutoLinkSubMenuItems()
       separator = true,
     },
     {
-      text_func = function()
+      text = _("Never link automatically"),
+      mandatory_func = function()
         local types = self.settings:autolinkSkipTypes()
-        return _("Never link automatically: ") .. (#types > 0 and table.concat(types, ", ") or _("none"))
+        return #types > 0 and table.concat(types, ", ") or _("none")
       end,
+      mandatory_dim = true,
       help_text = _("File types (e.g. cbz, cbr for manga and comics) that are never linked automatically, by any method. They can still be linked by hand with \"Link book\"."),
       keep_menu_open = true,
       callback = function(menu_instance)
@@ -355,11 +364,12 @@ function CommonMenu:getUpdateSubMenuItems()
         UIManager:show(spinner)
       end,
       keep_menu_open = true,
-      text_func = function()
+      mandatory_func = function()
         local current = self.settings:readSetting(SETTING.VERSION_CHECK_INTERVAL) or 1
         if type(current) == "table" then current = 1 end
-        return "Check frequency: " .. current .. " day(s)"
+        return current .. " " .. _("day(s)")
       end,
+      mandatory_dim = true,
       hold_callback = function()
         UIManager:show(InfoMessage:new {
           text = [[How often to check for mandatory updates. Default is 1 day.]],
@@ -372,13 +382,14 @@ end
 function CommonMenu:getSubMenuItems()
   return {
     {
-      text = _("Progress tracking settings"),
+      text = ICON.REFRESH .. "  " .. _("Progress tracking settings"),
       sub_item_table_func = function()
         return self:getTrackingSubMenuItems()
       end,
     },
     {
-      text = _("Auto Book Link"),
+      text = ICON.LINK .. "  " .. _("Auto Book Link"),
+      separator = true,
       sub_item_table_func = function()
         return self:getAutoLinkSubMenuItems()
       end,
@@ -442,7 +453,7 @@ Off by default since it can be noisy; only worth enabling while troubleshooting.
       separator = true
     },
     {
-      text = _("Plugin Updates"),
+      text = ICON.COG .. "  " .. _("Plugin Updates"),
       sub_item_table_func = function()
         return self:getUpdateSubMenuItems()
       end,
