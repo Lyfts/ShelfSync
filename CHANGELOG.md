@@ -3,6 +3,7 @@
 <!-- Prefix each entry with (feat) or (fix); list features first and fixes last. -->
 
 ## Unreleased
+- (fix) StoryGraph: identify requests as ShelfSync instead of impersonating a browser, avoiding Cloudflare challenges that blocked searching, linking, and syncing.
 
 ## 1.9.1
 - (fix) Include the device's time zone when checking Fable reading progress, fixing rejected requests.

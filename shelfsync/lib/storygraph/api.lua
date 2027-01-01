@@ -10,6 +10,8 @@ local socketutil = require("socketutil")
 local htmlparser = require("htmlparser")
 
 local SETTING = require("shelfsync/lib/common/constants/settings")
+local VERSION = require("shelfsync_version")
+local USER_AGENT = "ShelfSync/" .. table.concat(VERSION, ".")
 
 local base_url = "https://app.thestorygraph.com"
 local subprocess_retry_ui_delay = 0.1
@@ -83,26 +85,14 @@ local function get_headers(self, method, custom_headers)
 
   local is_get = not method or method:upper() == "GET"
   local headers = {
-    ["User-Agent"] = "Turbo Native Android Version 39 Mozilla/5.0 (Linux; Android 16; 23090RA98G Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/151.0.7922.200 Mobile Safari/537.36",
+    ["User-Agent"] = USER_AGENT,
     ["Cookie"] = cookie_header(self),
-    ["X-Requested-With"] = "com.thestorygraph.thestorygraph",
-    ["Sec-Ch-Ua"] = '"Not=A?Brand";v="99", "Android WebView";v="151", "Chromium";v="151"',
-    ["Sec-Ch-Ua-Mobile"] = "?1",
-    ["Sec-Ch-Ua-Platform"] = '"Android"',
-    ["Accept-Language"] = "en-GB,en-US;q=0.9,en;q=0.8",
   }
   if is_get then
-    headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
-    headers["Sec-Fetch-Site"] = "none"
-    headers["Sec-Fetch-Mode"] = "navigate"
-    headers["Sec-Fetch-Dest"] = "document"
-    headers["Sec-Fetch-User"] = "?1"
+    headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
   else
     headers["Accept"] = "text/vnd.turbo-stream.html, text/html, application/xhtml+xml"
     headers["Origin"] = base_url
-    headers["Sec-Fetch-Site"] = "same-origin"
-    headers["Sec-Fetch-Mode"] = "cors"
-    headers["Sec-Fetch-Dest"] = "empty"
   end
   if custom_headers then
     for k, v in pairs(custom_headers) do
@@ -250,32 +240,18 @@ function StoryGraphApi:login(email, password)
   local completed, result = Trapper:dismissableRunInSubprocess(function()
     local function send(method, body, cookie, csrf)
       local sink = {}
-      -- Match the Android app's WebView navigation and Turbo form submit
-      -- captured in the HAR. Do not inherit desktop client hints or send
-      -- Origin/Referer on the initial top-level navigation. This cannot run
-      -- Cloudflare's JavaScript challenges, but avoids contradictory headers.
+      -- Use a neutral client User-Agent without browser Sec-Ch-Ua*/Sec-Fetch-*
+      -- headers so Cloudflare does not flag LuaSocket requests as browser
+      -- impersonation. Do not send Origin/Referer on the initial GET.
       local headers = {
-        ["User-Agent"] = "Turbo Native Android Version 39 Mozilla/5.0 (Linux; Android 16; 23090RA98G Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/151.0.7922.200 Mobile Safari/537.36",
-        ["X-Requested-With"] = "com.thestorygraph.thestorygraph",
-        ["Sec-Ch-Ua"] = '"Not=A?Brand";v="99", "Android WebView";v="151", "Chromium";v="151"',
-        ["Sec-Ch-Ua-Mobile"] = "?1",
-        ["Sec-Ch-Ua-Platform"] = '"Android"',
-        ["Accept-Language"] = "en-GB,en-US;q=0.9,en;q=0.8",
-        ["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-        ["Sec-Fetch-Site"] = "none",
-        ["Sec-Fetch-Mode"] = "navigate",
-        ["Sec-Fetch-Dest"] = "document",
-        ["Sec-Fetch-User"] = "?1",
+        ["User-Agent"] = USER_AGENT,
+        ["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       }
       if cookie then headers.Cookie = cookie end
       if body then
         headers.Origin = base_url
         headers.Referer = base_url .. "/users/sign_in"
         headers.Accept = "text/vnd.turbo-stream.html, text/html, application/xhtml+xml"
-        headers["Sec-Fetch-Site"] = "same-origin"
-        headers["Sec-Fetch-Mode"] = "cors"
-        headers["Sec-Fetch-Dest"] = "empty"
-        headers["Sec-Fetch-User"] = nil
         headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8"
         headers["Content-Length"] = tostring(#body)
         headers["X-CSRF-Token"] = csrf
