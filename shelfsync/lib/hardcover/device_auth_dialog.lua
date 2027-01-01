@@ -25,6 +25,7 @@ local function getInlineAuthDialogClass()
   local Font = require("ui/font")
   local FrameContainer = require("ui/widget/container/framecontainer")
   local Geom = require("ui/geometry")
+  local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
   local Size = require("ui/size")
   local TextBoxWidget = require("ui/widget/textboxwidget")
   local TitleBar = require("ui/widget/titlebar")
@@ -37,9 +38,11 @@ local function getInlineAuthDialogClass()
     local Screen = Device.screen
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
-    local qr_size = math.min(math.floor(math.min(screen_w, screen_h) * 0.45), Screen:scaleBySize(260))
+    local max_frame_h = screen_h - 2 * Size.padding.large
+    local frame_chrome = 2 * Size.padding.large + 2 * Size.border.window
+    local default_qr_size = math.min(math.floor(math.min(screen_w, screen_h) * 0.45), Screen:scaleBySize(260))
     local dialog_width = math.floor(math.min(screen_w, screen_h) * 0.85)
-    local content_width = math.max(qr_size, dialog_width - 2 * Size.padding.large - 2 * Size.border.window)
+    local content_width = math.max(default_qr_size, dialog_width - frame_chrome)
 
     local title_bar = TitleBar:new {
       width = content_width,
@@ -48,19 +51,6 @@ local function getInlineAuthDialogClass()
       title = _("Sign in to Hardcover"),
       title_shrink_font_to_fit = true,
       show_parent = self,
-    }
-
-    local qr_widget = self.qr_widget_class:new {
-      text = self.qr_uri,
-      width = qr_size,
-      height = qr_size,
-    }
-
-    local info_box = TextBoxWidget:new {
-      text = self.info_text,
-      face = Font:getFace("smallinfofont"),
-      alignment = "center",
-      width = content_width,
     }
 
     local button_table = ButtonTable:new {
@@ -81,6 +71,67 @@ local function getInlineAuthDialogClass()
     self.layout = {}
     self:mergeLayoutInVertical(button_table)
 
+    local function buildInfoBox(width)
+      return TextBoxWidget:new {
+        text = self.info_text,
+        face = Font:getFace("smallinfofont"),
+        alignment = "center",
+        width = width,
+      }
+    end
+
+    local info_box = buildInfoBox(content_width)
+    local non_qr_h = title_bar:getSize().h
+      + info_box:getSize().h
+      + button_table:getSize().h
+      + 3 * Size.padding.large
+      + frame_chrome
+    local min_qr_size = math.min(default_qr_size, Screen:scaleBySize(100))
+    local qr_size = math.max(min_qr_size, math.min(default_qr_size, max_frame_h - non_qr_h))
+
+    local fixed_h = title_bar:getSize().h + button_table:getSize().h + 2 * Size.padding.large + frame_chrome
+    local avail_body_h = math.max(Screen:scaleBySize(40), max_frame_h - fixed_h)
+    local middle_h = qr_size + Size.padding.large + info_box:getSize().h
+
+    local middle
+    if middle_h > avail_body_h then
+      info_box:free()
+      local scroll_w = math.max(Screen:scaleBySize(80), content_width - ScrollableContainer:getScrollbarWidth())
+      qr_size = math.min(qr_size, scroll_w)
+      info_box = buildInfoBox(scroll_w)
+      local qr_widget = self.qr_widget_class:new {
+        text = self.qr_uri,
+        width = qr_size,
+        height = qr_size,
+      }
+      local middle_group = VerticalGroup:new {
+        align = "center",
+        qr_widget,
+        VerticalSpan:new { width = Size.padding.large },
+        info_box,
+      }
+      middle = ScrollableContainer:new {
+        dimen = Geom:new { w = content_width, h = avail_body_h },
+        show_parent = self,
+        CenterContainer:new {
+          dimen = Geom:new { w = scroll_w, h = middle_group:getSize().h },
+          middle_group,
+        },
+      }
+    else
+      local qr_widget = self.qr_widget_class:new {
+        text = self.qr_uri,
+        width = qr_size,
+        height = qr_size,
+      }
+      middle = VerticalGroup:new {
+        align = "center",
+        qr_widget,
+        VerticalSpan:new { width = Size.padding.large },
+        info_box,
+      }
+    end
+
     local frame = FrameContainer:new {
       radius = Size.radius.window,
       background = Blitbuffer.COLOR_WHITE,
@@ -90,9 +141,7 @@ local function getInlineAuthDialogClass()
         align = "center",
         title_bar,
         VerticalSpan:new { width = Size.padding.large },
-        qr_widget,
-        VerticalSpan:new { width = Size.padding.large },
-        info_box,
+        middle,
         VerticalSpan:new { width = Size.padding.large },
         button_table,
       },
@@ -104,6 +153,13 @@ local function getInlineAuthDialogClass()
     }
 
     self.key_events.Close = { { "Back" } }
+  end
+
+  function InlineAuthDialog:onScreenResize()
+    self:free()
+    self:init()
+    UIManager:setDirty(self, "full")
+    return false
   end
 
   function InlineAuthDialog:onShow()
@@ -216,14 +272,19 @@ function DeviceAuthDialog:_buildDialog(device_auth)
 
   local ok, QRWidget = pcall(require, "ui/widget/qrwidget")
   if ok and QRWidget then
-    local DialogClass = getInlineAuthDialogClass()
-    self.dialog = DialogClass:new {
-      qr_widget_class = QRWidget,
-      qr_uri = qr_uri,
-      info_text = info_text,
-      on_cancel = on_cancel,
-    }
-    return
+    local dialog_ok, dialog = pcall(function()
+      local DialogClass = getInlineAuthDialogClass()
+      return DialogClass:new {
+        qr_widget_class = QRWidget,
+        qr_uri = qr_uri,
+        info_text = info_text,
+        on_cancel = on_cancel,
+      }
+    end)
+    if dialog_ok and dialog then
+      self.dialog = dialog
+      return
+    end
   end
 
   self.dialog = ButtonDialog:new {

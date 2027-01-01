@@ -84,9 +84,18 @@ describe("Dashboard Reading status picker", function()
     dashboard:_showStatusPicker()
 
     assert.equals("Reading status — One", menus[1].title)
-    findItem(menus[1].item_table, "Read").callback()
+    local reading = findItem(menus[1].item_table, ICON.RADIO_CHECKED .. "  " .. ICON.OPEN_BOOK .. "  Currently Reading")
+    local read = findItem(menus[1].item_table, ICON.RADIO_UNCHECKED .. "  " .. ICON.CHECKMARK .. "  Read")
+    assert.is_not_nil(reading)
+    assert.is_not_nil(read)
+    assert.is_true(read.radio)
+
+    read.callback()
     assert.same({ one = true }, set_calls[1].selected)
     assert.equals(STATUS.STATUS.FINISHED, set_calls[1].status)
+    menus[1]:updateItems()
+    assert.equals(ICON.RADIO_UNCHECKED .. "  " .. ICON.OPEN_BOOK .. "  Currently Reading", reading.text)
+    assert.equals(ICON.RADIO_CHECKED .. "  " .. ICON.CHECKMARK .. "  Read", read.text)
   end)
 
   it("distinguishes active tracking from saved settings on unavailable services", function()
@@ -320,11 +329,15 @@ describe("Dashboard Reading status picker", function()
     local item = findItem(menus[1].item_table, "One")
     local statuses = item.sub_item_table_func(menus[1])
 
-    findItem(statuses, "Read").callback()
+    local read = findItem(statuses, ICON.CHECKMARK .. "  Read")
+    assert.is_true(read.radio)
+    assert.is_false(read.checked_func())
+    read.callback()
 
     assert.equals(1, #set_calls)
     assert.equals(STATUS.STATUS.FINISHED, set_calls[1].status)
     assert.same({ one = true }, set_calls[1].selected)
+    assert.is_true(read.checked_func())
     assert.equals("Read  ›", findItem(menus[1].item_table, "One").mandatory)
   end)
 
@@ -332,7 +345,9 @@ describe("Dashboard Reading status picker", function()
     dashboard:_showStatusPicker()
     local statuses = findItem(menus[1].item_table, "All linked services").sub_item_table_func(menus[1])
 
-    findItem(statuses, "Want To Read").callback()
+    local to_read = findItem(statuses, ICON.BOOKMARK .. "  Want To Read")
+    assert.is_nil(to_read.radio)
+    to_read.callback()
 
     assert.equals(1, #set_calls)
     assert.is_nil(set_calls[1].selected)
@@ -347,7 +362,9 @@ describe("Dashboard Reading status picker", function()
     assert.is_false(one.checked_func())
 
     local statuses = findItem(sub, "Set status on checked services").sub_item_table_func()
-    findItem(statuses, "Read").callback()
+    local read = findItem(statuses, ICON.CHECKMARK .. "  Read")
+    assert.is_true(read.radio)
+    read.callback()
 
     assert.equals(1, #set_calls)
     assert.is_false(set_calls[1].selected.one)
@@ -404,5 +421,167 @@ describe("Dashboard Reading status picker", function()
 
     dashboard:_showProvidersMenu()
     assert.equals("1 of 2 connected", menus[2].subtitle)
+  end)
+
+  it("shows help_text on hold when no enabled hold_callback handles it", function()
+    local original_show = mocks.UIManager.show
+    local shown, held = {}, 0
+    mocks.UIManager.show = function(_, widget) table.insert(shown, widget) end
+
+    dashboard:_showMenu("Help", {
+      { text = "With help", help_text = "Explains the option" },
+      { text = "With hold callback", help_text = "Ignored while enabled",
+        hold_callback = function() held = held + 1 end },
+      { text = "Disabled hold callback", enabled_func = function() return false end,
+        help_text = "Shown when disabled",
+        hold_callback = function() held = held + 1 end },
+    })
+
+    local menu = menus[1]
+    menu:onMenuHold(menu.item_table[1])
+    assert.equals("Explains the option", shown[#shown].text)
+
+    menu:onMenuHold(menu.item_table[2])
+    assert.equals(1, held)
+    assert.equals(2, #shown) -- initial menu + first help InfoMessage
+
+    menu:onMenuHold(menu.item_table[3])
+    assert.equals(1, held)
+    assert.equals("Shown when disabled", shown[#shown].text)
+
+    mocks.UIManager.show = original_show
+  end)
+
+  it("preserves mandatory_func on disabled items without unavailable_reason_func", function()
+    dashboard:_showMenu("Disabled mandatory", {
+      { text = "Reason", enabled_func = function() return false end,
+        unavailable_reason_func = function() return "Sign in" end,
+        mandatory_func = function() return "Ignored" end },
+      { text = "Fallback", enabled_func = function() return false end,
+        mandatory_func = function() return "Fallback: %" end },
+      { text = "Plain", enabled_func = function() return false end },
+    })
+
+    local items = menus[1].item_table
+    assert.equals("Sign in", items[1].mandatory)
+    assert.is_true(items[1].mandatory_dim)
+    assert.equals("Fallback: %", items[2].mandatory)
+    assert.is_true(items[2].mandatory_dim)
+    assert.equals("Unavailable", items[3].mandatory)
+    assert.is_true(items[3].mandatory_dim)
+  end)
+
+  it("does not call updateItems in onMenuChoice after the menu closes", function()
+    local updates = 0
+    dashboard:_showMenu("Close guard", {
+      { text = "Close me", callback = function(m) m._shelfsync_open = false end },
+      { text = "Stay open", callback = function() end },
+    })
+
+    local menu = menus[1]
+    local orig_update = menu.updateItems
+    menu.updateItems = function(m, ...)
+      updates = updates + 1
+      return orig_update(m, ...)
+    end
+
+    menu:onMenuChoice(menu.item_table[2])
+    assert.equals(1, updates)
+
+    menu:onMenuChoice(menu.item_table[1])
+    assert.equals(1, updates)
+  end)
+
+  it("refreshes the single-provider menu_dialog when async status update completes", function()
+    local done_cb
+    dashboard.app.engines.two.isActive = function() return false end
+    dashboard.app.onShelfSyncSetCommonStatus = function(_, status_id, done)
+      done_cb = function()
+        dashboard.app.engines.one.state.book_status.status_id = status_id
+        done()
+      end
+    end
+
+    dashboard:_openStatusPicker()
+    local menu = menus[1]
+    local updates = 0
+    local orig_update = menu.updateItems
+    menu.updateItems = function(m, ...)
+      updates = updates + 1
+      return orig_update(m, ...)
+    end
+
+    local read = findItem(menu.item_table, ICON.RADIO_UNCHECKED .. "  " .. ICON.CHECKMARK .. "  Read")
+    read.callback()
+    assert.equals(0, updates)
+    done_cb()
+    assert.equals(1, updates)
+    assert.equals(ICON.RADIO_CHECKED .. "  " .. ICON.CHECKMARK .. "  Read", read.text)
+  end)
+
+  it("filters unsupported statuses by targeted provider", function()
+    local saved_providers = package.loaded["shelfsync/lib/common/constants/providers"]
+    local saved_dashboard = package.loaded["shelfsync/lib/common/ui/dashboard"]
+    package.loaded["shelfsync/lib/common/constants/providers"] = {
+      { key = "storygraph", label = "StoryGraph" },
+      { key = "fable", label = "Fable" },
+      { key = "librarything", label = "LibraryThing" },
+    }
+    package.loaded["shelfsync/lib/common/ui/dashboard"] = nil
+    local FilteredDashboard = require("shelfsync/lib/common/ui/dashboard")
+    package.loaded["shelfsync/lib/common/constants/providers"] = saved_providers
+    package.loaded["shelfsync/lib/common/ui/dashboard"] = saved_dashboard
+
+    local engines = {}
+    for _, key in ipairs({ "storygraph", "fable", "librarything" }) do
+      engines[key] = {
+        label = key,
+        state = { book_status = { status_id = STATUS.STATUS.READING } },
+        settings = { bookLinked = function() return true end },
+        isActive = function() return true end,
+      }
+    end
+    local d = FilteredDashboard:new { app = { engines = engines, ui = { document = { file = "/b.epub" } } } }
+
+    local fable_items = d:_statusItems({ fable = true })
+    assert.is_nil(findItem(fable_items, ICON.PAUSE .. "  Paused"))
+    assert.is_not_nil(findItem(fable_items, ICON.STOP_CIRCLE .. "  Did Not Finish"))
+
+    local lt_items = d:_statusItems({ librarything = true })
+    assert.is_nil(findItem(lt_items, ICON.PAUSE .. "  Paused"))
+    assert.is_nil(findItem(lt_items, ICON.STOP_CIRCLE .. "  Did Not Finish"))
+
+    local all_items = d:_statusItems(nil)
+    assert.is_not_nil(findItem(all_items, ICON.PAUSE .. "  Paused"))
+    assert.is_not_nil(findItem(all_items, ICON.STOP_CIRCLE .. "  Did Not Finish"))
+  end)
+
+  it("reports marked, found, and failed reasons in _promptMissingStatuses", function()
+    local original_show = mocks.UIManager.show
+    local shown = {}
+    mocks.UIManager.show = function(_, widget) table.insert(shown, widget) end
+
+    local one, two = dashboard.app.engines.one, dashboard.app.engines.two
+    one.state.book_status = {}
+    two.state.book_status = {}
+    one.dialog_manager = { maybeConfirm = function(_, options) options.ok_callback() end }
+    one.cache = { queueReadingIfNoStatus = function(_, _, cb) cb("marked") end }
+    two.cache = { queueReadingIfNoStatus = function(_, _, cb) cb("found") end }
+
+    dashboard:_promptMissingStatuses(dashboard.app.ui.document)
+    mocks.UIManager:_runUntilIdle()
+    assert.equals(3, shown[#shown].timeout)
+    assert.matches("Marked as Currently Reading on: one", shown[#shown].text)
+    assert.matches("Already has a status on: two", shown[#shown].text)
+
+    shown = {}
+    one.cache = { queueReadingIfNoStatus = function(_, _, cb) cb(false, "timeout") end }
+    two.cache = { queueReadingIfNoStatus = function(_, _, cb) cb("marked") end }
+    dashboard:_promptMissingStatuses(dashboard.app.ui.document)
+    mocks.UIManager:_runUntilIdle()
+    assert.equals("notice-warning", shown[#shown].icon)
+    assert.matches("one %(timeout%)", shown[#shown].text)
+
+    mocks.UIManager.show = original_show
   end)
 end)

@@ -41,7 +41,7 @@ Rename `shelfsync_config.example.lua` to `shelfsync_config.lua`. Its `storygraph
 | [LibraryThing](#librarything-authentication) | Username/password sign-in, or browser session cookies |
 
 ### StoryGraph authentication
-Open **Tools > ShelfSync > Connections > Accounts and sign in > StoryGraph > Log in** and enter your StoryGraph email and password. The plugin saves the session and remember-me cookies returned by StoryGraph; it does not store your password. Log in again if your session expires.
+Open **Tools > ShelfSync > Connections > StoryGraph > Log in** and enter your StoryGraph email and password. The plugin saves the session and remember-me cookies returned by StoryGraph; it does not store your password. Log in again if your session expires.
 
 If Cloudflare blocks login on your device, import browser cookies using the helper above or these manual steps:
 
@@ -51,11 +51,11 @@ If Cloudflare blocks login on your device, import browser cookies using the help
 4. Copy the value of the `remember_user_token` cookie and paste it into the `remember_user_token` field of the `storygraph` section in `shelfsync_config.lua`.
 
 ### Hardcover authentication
-Open **Tools > ShelfSync > Connections > Accounts and sign in > Hardcover > Sign in with Hardcover (OAuth)** and follow the device-code instructions. When signed in, ShelfSync uses OAuth; it refreshes the session automatically and falls back to an API token only when OAuth is signed out or its session is rejected.
+Open **Tools > ShelfSync > Connections > Hardcover > Sign in with Hardcover (OAuth)** and follow the device-code instructions. When signed in, ShelfSync uses OAuth; it refreshes the session automatically and falls back to an API token only when OAuth is signed out or its session is rejected.
 
 API-token authentication remains available as a fallback:
 1. Go to [hardcover.app/account/api](https://hardcover.app/account/api) in your browser and copy your API token.
-2. Paste it into the `token` field of the `hardcover` section in `shelfsync_config.lua`, or open **Tools > ShelfSync > Connections > Accounts and sign in > Hardcover > Hardcover API Token fallback** in KOReader.
+2. Paste it into the `token` field of the `hardcover` section in `shelfsync_config.lua`, or open **Tools > ShelfSync > Connections > Hardcover > Hardcover API Token fallback** in KOReader.
 
 ### Goodreads authentication
 Goodreads accounts are linked through Amazon, so a valid session is a bundle of cookies rather than one or two named values, and it can go stale periodically from an AWS WAF bot-challenge on Goodreads' side.
@@ -67,27 +67,27 @@ Without that setup, grab a cookie by hand instead. Rather than copying each one 
 2. Open Developer Tools (F12) -> Network tab, then reload the page.
 3. Click any request to `www.goodreads.com`, open its **Headers** panel, and find the `Cookie` row under **Request Headers** (not Storage/Application -> Cookies, and not `Set-Cookie` under Response Headers — this is a specific request's outgoing header). If it isn't shown, look for a "raw headers" toggle.
 4. Right-click it -> Copy Value, and paste the whole thing into the `cookie` field of the `goodreads` section in `shelfsync_config.lua`.
-   - Alternatively, you can paste it directly into **Tools > ShelfSync > Connections > Accounts and sign in > Goodreads > Goodreads Cookie** from within KOReader instead of editing the config file.
+   - Alternatively, you can paste it directly into **Tools > ShelfSync > Connections > Goodreads > Goodreads Cookie** from within KOReader instead of editing the config file.
 
 Without the Docker refresher, this cookie will go stale again periodically — when that happens, syncing pauses until you repeat the steps above.
 
 ### Fable authentication
 Unlike the other services, Fable has a real login API, so the plugin logs in directly with your Fable email and password rather than a cookie/token you have to fetch by hand.
 
-1. In KOReader, open **Tools > ShelfSync > Connections > Accounts and sign in > Fable > Log in**, and enter your Fable email and password.
+1. In KOReader, open **Tools > ShelfSync > Connections > Fable > Log in**, and enter your Fable email and password.
 2. ShelfSync caches your password on the device so it can silently sign in again if the refresh token stops working. The password is encrypted at rest when `libcrypto` is available; otherwise, it is stored in plaintext. Your access/refresh tokens refresh automatically, and **Log out** clears the cached password and tokens.
 
 > [!TIP]
 > If you signed up to Fable with **Google or Apple**, there's no password to log in with here. Convert the account to a regular email/password account first: in the Fable app, go to **Account settings** and set/add a password for your account. Once that's done, log in above using that email and password like any other account.
 
 ### Pagebound authentication
-Open **Tools > ShelfSync > Connections > Accounts and sign in > Pagebound > Log in** and enter your Pagebound email and password. The plugin signs in through Firebase, exchanges that session for a Pagebound API token, and refreshes the token automatically. It caches your password on the device, encrypted at rest where available, so it can recover if the refresh token stops working. Use **Log out** to clear the credentials cached by ShelfSync.
+Open **Tools > ShelfSync > Connections > Pagebound > Log in** and enter your Pagebound email and password. The plugin signs in through Firebase, exchanges that session for a Pagebound API token, and refreshes the token automatically. It caches your password on the device, encrypted at rest where available, so it can recover if the refresh token stops working. Use **Log out** to clear the credentials cached by ShelfSync.
 
 > [!TIP]
 > If you usually sign in to Pagebound with **Google or Apple**, reset the password for the email address on your account through Pagebound. You can then log in with that email and password; ShelfSync uses this regular email/password account.
 
 ### LibraryThing authentication
-To connect, open **Tools > ShelfSync > Connections > Accounts and sign in > LibraryThing > Sign in with LibraryThing** and enter your username and password. ShelfSync saves your session and password so it can sign you back in if the session expires. It encrypts the saved password when your device supports it; otherwise, it is stored unencrypted. **Log out** clears both.
+To connect, open **Tools > ShelfSync > Connections > LibraryThing > Sign in with LibraryThing** and enter your username and password. ShelfSync saves your session and password so it can sign you back in if the session expires. It encrypts the saved password when your device supports it; otherwise, it is stored unencrypted. **Log out** clears both.
 
 The sign-in method is unofficial and may change. Your password is sent in the sign-in web address over HTTPS, and that address may be recorded in logs.
 
@@ -95,7 +95,7 @@ If you prefer not to enter your password in ShelfSync, use browser cookies inste
 
 1. Sign in to [librarything.com](https://www.librarything.com) in a browser on your computer.
 2. Run the cookie helper above with `--service librarything` (`fetch-cookies.sh --service librarything` or `fetch-cookies.bat --service librarything`). It writes only those three cookies into the `librarything` section of `shelfsync_config.lua`; copy that file into the plugin's folder on your e-reader. This avoids typing them on an e-reader keyboard.
-   - Or copy them by hand: Developer Tools (F12) -> Application/Storage -> Cookies -> `www.librarything.com`, then enter `cookie_userid=...; cookie_usernum=...; cookie_userchecksum=...` under **Tools > ShelfSync > Connections > Accounts and sign in > LibraryThing > Session cookies**, or into the `cookie` field of the `librarything` section in `shelfsync_config.lua`.
+   - Or copy them by hand: Developer Tools (F12) -> Application/Storage -> Cookies -> `www.librarything.com`, then enter `cookie_userid=...; cookie_usernum=...; cookie_userchecksum=...` under **Tools > ShelfSync > Connections > LibraryThing > Session cookies**, or into the `cookie` field of the `librarything` section in `shelfsync_config.lua`.
 3. Use **LibraryThing > Test connection** to check that it works. **Log out** clears the session from ShelfSync.
 
 Linking a book that isn't in your LibraryThing library adds it to **Your library** and **Currently reading**, using the edition LibraryThing picks for the work.

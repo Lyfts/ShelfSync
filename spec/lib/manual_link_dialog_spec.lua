@@ -5,6 +5,7 @@ local ICON = require("shelfsync/lib/common/constants/icons")
 -- Capture the SearchDialog options and provide just the mutators this class
 -- uses, without loading KOReader's widget tree.
 local original_search_dialog = package.loaded["shelfsync/lib/common/ui/search_dialog"]
+local original_template = package.loaded["ffi/util"].template
 local SearchDialog = {}
 function SearchDialog.new(_, options)
   function options:setItems(title, items, active_item, search_value)
@@ -20,8 +21,16 @@ function SearchDialog.new(_, options)
   return options
 end
 package.loaded["shelfsync/lib/common/ui/search_dialog"] = SearchDialog
+package.loaded["ffi/util"].template = function(s, ...)
+  local args = { ... }
+  return (s:gsub("%%(%d+)", function(n)
+    local value = args[tonumber(n)]
+    return value ~= nil and tostring(value) or ("%" .. n)
+  end))
+end
 local ManualLinkDialog = require("shelfsync/lib/common/manual_link_dialog")
 package.loaded["shelfsync/lib/common/ui/search_dialog"] = original_search_dialog
+package.loaded["ffi/util"].template = original_template
 
 local providers = {
   { key = "storygraph", label = "StoryGraph" },
@@ -46,6 +55,7 @@ local function makeEngine(key)
     linked = false,
     active = true,
     provider_enabled = true,
+    has_credential = true,
     linked_book_id = nil,
     searches = {},
     seed_calls = 0,
@@ -67,7 +77,7 @@ local function makeEngine(key)
       end,
     },
     api = {
-      hasCredential = function() return true end,
+      hasCredential = function() return state.has_credential end,
       findBooks = function(_, query)
         table.insert(state.searches, query)
         if state.search_error then return {}, state.search_error end
@@ -246,6 +256,7 @@ describe("ManualLinkDialog provider tabs", function()
 
   it("shows guidance when a service cannot be used", function()
     local engines, states = makeEngines()
+    engines.storygraph.label = "StoryGraph"
     states.storygraph.active = false
     local dialog = ManualLinkDialog:new {
       providers = providers, engines = engines, ui = { document = { file = "/book.epub" } },
@@ -253,6 +264,15 @@ describe("ManualLinkDialog provider tabs", function()
     dialog:show("storygraph")
     assert.is_true(shown[1].items[1].unavailable)
     assert.matches("unavailable", shown[1].items[1].title)
+
+    states.storygraph.provider_enabled = false
+    dialog:show("storygraph")
+    assert.matches("Enable it under Connections > StoryGraph%.", shown[2].items[1].title)
+
+    states.storygraph.provider_enabled = true
+    states.storygraph.has_credential = false
+    dialog:show("storygraph")
+    assert.matches("Sign in to StoryGraph under Connections > StoryGraph%.", shown[3].items[1].title)
   end)
 
   it("toggles unlink_action enabled_func and status text across tabs", function()
@@ -358,5 +378,36 @@ describe("ManualLinkDialog provider tabs", function()
     assert.equals("Dune", observed_search_value)
     assert.equals("goodreads-result", widget.items[1].book_id)
     assert.same({ "Dune" }, states.goodreads.searches)
+  end)
+
+  it("does not let a slower in-flight initial provider load overwrite a subsequent search", function()
+    local engines, states = makeEngines()
+    local original_find_options = engines.storygraph.provider.findBookOptions
+    local original_find_books = engines.storygraph.api.findBooks
+
+    engines.storygraph.provider.findBookOptions = function(self_provider, already_linked)
+      coroutine.yield(1)
+      return original_find_options(self_provider, already_linked)
+    end
+    engines.storygraph.api.findBooks = function(self_api, query, edition_id, user_id)
+      coroutine.yield(0.1)
+      return original_find_books(self_api, query, edition_id, user_id)
+    end
+
+    local dialog = ManualLinkDialog:new {
+      providers = providers, engines = engines, ui = { document = { file = "/books/test.epub" } },
+    }
+    dialog:show("storygraph")
+    local widget = shown[1]
+
+    widget.search_callback("Dune")
+    UIManager:_runUntilIdle()
+
+    assert.equals(1, states.storygraph.seed_calls)
+    assert.same({ "Dune" }, states.storygraph.searches)
+    assert.equals("storygraph-result", widget.items[1].book_id)
+    assert.equals("Dune", widget.search_value)
+    assert.equals("storygraph-result", dialog.provider_data.storygraph.items[1].book_id)
+    assert.equals("Dune", dialog.provider_data.storygraph.search_value)
   end)
 end)

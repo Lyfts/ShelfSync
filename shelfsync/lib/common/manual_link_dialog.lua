@@ -53,10 +53,10 @@ function ManualLinkDialog:_unavailableReason(engine)
     return _("Book linking is unavailable for Wikipedia documents.")
   end
   if not engine.settings:providerEnabled() then
-    return T(_("%1 is disabled. Enable it under Connections > Enabled services."), _(engine.label))
+    return T(_("%1 is disabled. Enable it under Connections > %1."), _(engine.label))
   end
   if not engine.api:hasCredential() then
-    return T(_("Sign in to %1 under Connections > Accounts and sign in."), _(engine.label))
+    return T(_("Sign in to %1 under Connections > %1."), _(engine.label))
   end
   if not engine.enabled
     and engine.plugin_settings:readSetting(SETTING.IGNORE_VERSION_BLOCK) ~= true then
@@ -166,6 +166,7 @@ function ManualLinkDialog:search(search_value)
   end
 
   local key = provider.key
+  self.load_generation = (self.load_generation or 0) + 1
   local generation = self.load_generation
   self:_setItems(provider, engine, self:_title(provider), self:_loadingItems(provider), search_value)
   Trapper:wrap(function()

@@ -47,7 +47,7 @@ Goodreads accounts are linked through Amazon, so this cookie is a large bundle r
           text = _("The full 'Cookie' request header value from a logged-in browser session. See \"How to get your cookie\" above."),
         })
       end,
-      callback = function()
+      callback = function(menu_instance)
         local MultiInputDialog = require("ui/widget/multiinputdialog")
         local dialog
         dialog = MultiInputDialog:new {
@@ -71,6 +71,9 @@ Goodreads accounts are linked through Amazon, so this cookie is a large bundle r
                   local value = dialog:getFields()[1]
                   self.settings:updateSetting(SETTING.GOODREADS.SESSION_COOKIE, value)
                   UIManager:close(dialog)
+                  if menu_instance and menu_instance.updateItems then
+                    menu_instance:updateItems()
+                  end
                 end,
               },
             },
@@ -155,7 +158,7 @@ the plugin tries it when the cookie is missing or expired.]]),
 Run the small local helper (see the separate goodreads-cookie-refresher repo) to keep a real logged-in browser alive on your home network and hand out fresh cookies automatically. Point this at its base address, e.g. http://192.168.1.50:5080 -- no path needed, just leave blank to disable.]]),
         })
       end,
-      callback = function()
+      callback = function(menu_instance)
         local InputDialog = require("ui/widget/inputdialog")
         local dialog
         dialog = InputDialog:new {
@@ -175,6 +178,9 @@ Run the small local helper (see the separate goodreads-cookie-refresher repo) to
                 callback = function()
                   self.settings:updateSetting(SETTING.GOODREADS.COOKIE_REFRESH_URL, dialog:getInputText())
                   UIManager:close(dialog)
+                  if menu_instance and menu_instance.updateItems then
+                    menu_instance:updateItems()
+                  end
                 end,
               },
             },
@@ -195,7 +201,7 @@ Run the small local helper (see the separate goodreads-cookie-refresher repo) to
           text = _("Only needed if the refresher's REFRESHER_AUTH_TOKEN is set in its .env -- must match exactly. Leave blank if you didn't set one there."),
         })
       end,
-      callback = function()
+      callback = function(menu_instance)
         local InputDialog = require("ui/widget/inputdialog")
         local dialog
         dialog = InputDialog:new {
@@ -214,6 +220,9 @@ Run the small local helper (see the separate goodreads-cookie-refresher repo) to
                 callback = function()
                   self.settings:updateSetting(SETTING.GOODREADS.COOKIE_REFRESH_TOKEN, dialog:getInputText())
                   UIManager:close(dialog)
+                  if menu_instance and menu_instance.updateItems then
+                    menu_instance:updateItems()
+                  end
                 end,
               },
             },

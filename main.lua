@@ -289,7 +289,7 @@ function ShelfSyncApp:init()
     UIManager:nextTick(function()
       if not hardcover.settings:hasPendingOAuthScopeNotice() then return end
       UIManager:show(InfoMessage:new {
-        text = _([[Hardcover OAuth permissions changed. You have been signed out of OAuth; sign in again from ShelfSync > Connections > Accounts and sign in > Hardcover to authorize the current permissions. Your API token fallback is unchanged.]]),
+        text = _([[Hardcover OAuth permissions changed. You have been signed out of OAuth; sign in again from ShelfSync > Connections > Hardcover to authorize the current permissions. Your API token fallback is unchanged.]]),
         icon = "notice-warning",
       })
       hardcover.settings:clearPendingOAuthScopeNotice()

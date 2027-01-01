@@ -1,4 +1,4 @@
-require("spec.support.koreader_mocks")
+local mocks = require("spec.support.koreader_mocks")
 
 local ICON = require("shelfsync/lib/common/constants/icons")
 local UIManager = require("ui/uimanager")
@@ -25,6 +25,7 @@ package.loaded["shelfsync/lib/common/ui/dashboard_menus"] = original_menus
 describe("Dashboard service controls", function()
   local app, states
   before_each(function()
+    mocks.NetworkMgr._connected = false
     states = { one = { enabled = true, linked = true, tracking = false },
       two = { enabled = false, linked = true, tracking = false } }
     app = { engines = {} }
@@ -119,10 +120,10 @@ describe("Dashboard service controls", function()
     assert.is_true(found)
   end)
 
-  it("loads service-specific book actions directly", function()
+  it("loads service-specific book actions directly and only caches when online", function()
     local engine = app.engines.one
-    local cached = false
-    engine.cache = { cacheUserBook = function() cached = true end }
+    local cached = 0
+    engine.cache = { cacheUserBook = function() cached = cached + 1 end }
     providers[1].book_actions.items = function(received)
       assert.equals(engine, received)
       return { { text = "Service-only option" } }
@@ -139,10 +140,16 @@ describe("Dashboard service controls", function()
 
     local action_rows = top[4].sub_item_table
     assert.equals(1, #action_rows)
-    local options = action_rows[1].sub_item_table_func()
-    assert.is_true(cached)
-    assert.equals(1, #options)
-    assert.equals("Service-only option", options[1].text)
+    local offline_options = action_rows[1].sub_item_table_func()
+    assert.equals(0, cached)
+    assert.equals(1, #offline_options)
+    assert.equals("Service-only option", offline_options[1].text)
+
+    mocks.NetworkMgr._connected = true
+    local online_options = action_rows[1].sub_item_table_func()
+    assert.equals(1, cached)
+    assert.equals(1, #online_options)
+    assert.equals("Service-only option", online_options[1].text)
   end)
 
   it("separates provider checkboxes from the remove action inside book options", function()
@@ -198,5 +205,110 @@ local UIManager = require("ui/uimanager")
     confirm()
     UIManager.show = original_show
     assert.is_false(removed)
+  end)
+end)
+
+describe("Dashboard provider-specific menus", function()
+  local ProviderMenus, app
+
+  before_each(function()
+    local saved_providers = package.loaded["shelfsync/lib/common/constants/providers"]
+    local saved_menus = package.loaded["shelfsync/lib/common/ui/dashboard_menus"]
+    local custom_providers = {
+      { key = "storygraph", label = "StoryGraph", prefix = "StoryGraph" },
+      { key = "hardcover", label = "Hardcover", prefix = "Hardcover" },
+      { key = "librarything", label = "LibraryThing", prefix = "LibraryThing" },
+    }
+    for _, provider in ipairs(custom_providers) do
+      provider.account_ui = { items = function() return {} end }
+      provider.book_actions = { items = function() return {} end }
+    end
+    package.loaded["shelfsync/lib/common/constants/providers"] = custom_providers
+    package.loaded["shelfsync/lib/common/ui/dashboard_menus"] = nil
+    ProviderMenus = require("shelfsync/lib/common/ui/dashboard_menus")
+    package.loaded["shelfsync/lib/common/constants/providers"] = saved_providers
+    package.loaded["shelfsync/lib/common/ui/dashboard_menus"] = saved_menus
+
+    app = {
+      engines = {
+        storygraph = {
+          isActive = function() return true end,
+          settings = {
+            bookLinked = function() return true end,
+            syncEnabled = function() return true end,
+            getLinkedEditionFormat = function() return "digital" end,
+            getLinkedEditionId = function() return "sg-ed" end,
+          },
+        },
+        hardcover = {
+          isActive = function() return true end,
+          settings = {
+            bookLinked = function() return true end,
+            syncEnabled = function() return true end,
+            getLinkedEditionFormat = function() return nil end,
+            getLinkedEditionId = function() return "hc-ed" end,
+          },
+        },
+        librarything = {
+          isActive = function() return true end,
+          settings = {
+            bookLinked = function() return true end,
+            syncEnabled = function() return true end,
+          },
+          api = {
+            readCollection = function() return { name = "Your library" } end,
+            addSource = function() return nil end,
+          },
+        },
+      },
+      common_menu = { getSubMenuItems = function() return {} end },
+    }
+  end)
+
+  it("shows the current edition format on Change edition items", function()
+    local top = ProviderMenus.bookOptions(app)
+    local editions = top[2].sub_item_table
+    assert.equals(2, #editions)
+    assert.equals("StoryGraph", editions[1].text)
+    assert.equals("digital", editions[1].mandatory_func())
+    assert.is_true(editions[1].mandatory_dim)
+
+    assert.equals("Hardcover", editions[2].text)
+    assert.equals("physical book", editions[2].mandatory_func())
+    assert.is_true(editions[2].mandatory_dim)
+
+    app.engines.hardcover.settings.getLinkedEditionId = function() return nil end
+    assert.is_nil(editions[2].mandatory_func())
+  end)
+
+  it("shows current values and help text on LibraryThing settings items", function()
+    local settings_items = ProviderMenus.settings(app)
+    local service_options = settings_items[#settings_items].sub_item_table
+    local lt_collection, lt_source = service_options[1], service_options[2]
+
+    assert.equals("LibraryThing read collection", lt_collection.text)
+    assert.equals("Your library", lt_collection.mandatory_func())
+    assert.is_true(lt_collection.mandatory_dim)
+    assert.is_string(lt_collection.help_text)
+
+    assert.equals("LibraryThing book source", lt_source.text)
+    assert.equals("don't search", lt_source.mandatory_func())
+    assert.is_true(lt_source.mandatory_dim)
+    assert.is_string(lt_source.help_text)
+
+    app.engines.librarything.api.readCollection = function() return nil end
+    app.engines.librarything.api.addSource = function() return { name = "Overcat" } end
+    assert.is_nil(lt_collection.mandatory_func())
+    assert.equals("Overcat", lt_source.mandatory_func())
+  end)
+
+  it("adds LibraryThing help text in tracking and remove status menus", function()
+    local tracking = ProviderMenus.tracking(app)
+    assert.is_nil(tracking[3].help_text)
+    assert.matches("doesn't track reading progress", tracking[5].help_text)
+
+    local remove_items = ProviderMenus.bookOptions(app)[1].sub_item_table_func()
+    assert.is_nil(remove_items[1].help_text)
+    assert.matches("stays in your library", remove_items[3].help_text)
   end)
 end)

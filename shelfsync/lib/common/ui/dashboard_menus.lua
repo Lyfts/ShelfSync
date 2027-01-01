@@ -1,7 +1,8 @@
 local _ = require("gettext")
 local Event = require("ui/event")
-local UIManager = require("ui/uimanager")
 local InfoMessage = require("ui/widget/infomessage")
+local NetworkManager = require("ui/network/manager")
+local UIManager = require("ui/uimanager")
 
 local ICON = require("shelfsync/lib/common/constants/icons")
 local PROVIDERS = require("shelfsync/lib/common/constants/providers")
@@ -86,6 +87,9 @@ function Menus.tracking(app)
       unavailable_reason_func = function() return unavailableReason(engine) end,
       checked_func = function() return engine.settings:bookLinked() and engine.settings:syncEnabled() end,
       callback = function() engine.settings:setSync(not engine.settings:syncEnabled()) end,
+      help_text = provider.key == "librarything"
+        and _("LibraryThing doesn't track reading progress; this only marks the book Read when you finish it.")
+        or nil,
     })
   end
   return items
@@ -103,7 +107,9 @@ function Menus.bookOptions(app)
         enabled_func = available,
         unavailable_reason_func = function() return unavailableReason(engine) end,
         sub_item_table_func = function()
-          engine.cache:cacheUserBook()
+          if NetworkManager:isConnected() then
+            engine.cache:cacheUserBook()
+          end
           return provider.book_actions.items(engine)
         end,
       })
@@ -119,6 +125,12 @@ function Menus.bookOptions(app)
       table.insert(editions, {
         text = _(provider.label), enabled_func = available,
         unavailable_reason_func = function() return unavailableReason(engine) end,
+        mandatory_func = function()
+          return engine.settings:getLinkedEditionFormat()
+            or (engine.settings:getLinkedEditionId() and _("physical book"))
+            or nil
+        end,
+        mandatory_dim = true,
         callback = function(menu)
           if provider.key == "storygraph" then
             engine.provider:showChangeEditionDialog(function() menu:updateItems() end)
@@ -162,6 +174,9 @@ function Menus.bookOptions(app)
           unavailable_reason_func = function() return unavailableReason(engine) end,
           checked_func = function() return selected[provider.key] == true end,
           callback = function() selected[provider.key] = not selected[provider.key] end,
+          help_text = provider.key == "librarything"
+            and _("Removes the book's reading status from LibraryThing; the book stays in your library with its reading dates.")
+            or nil,
         })
       end
       if #items > 0 then
@@ -261,12 +276,26 @@ function Menus.settings(app)
   local librarything_account = require("shelfsync/lib/librarything/account_ui")
   local hardcover = app.engines.hardcover
   local options = {
-    { text = _("LibraryThing read collection"), sub_item_table_func = function()
-      return librarything_account.getReadCollectionItems(librarything)
-    end },
-    { text = _("LibraryThing book source"), sub_item_table_func = function()
-      return librarything_account.getAddSourceItems(librarything)
-    end },
+    { text = _("LibraryThing read collection"),
+      mandatory_func = function()
+        local col = librarything.api:readCollection()
+        return col and col.name or nil
+      end,
+      mandatory_dim = true,
+      help_text = _("The LibraryThing collection a finished book is moved to."),
+      sub_item_table_func = function()
+        return librarything_account.getReadCollectionItems(librarything)
+      end },
+    { text = _("LibraryThing book source"),
+      mandatory_func = function()
+        local src = librarything.api:addSource()
+        return src and src.name or _("don't search")
+      end,
+      mandatory_dim = true,
+      help_text = _("External catalog to search when a book isn't on LibraryThing yet."),
+      sub_item_table_func = function()
+        return librarything_account.getAddSourceItems(librarything)
+      end },
     { text = _("Hardcover: Suggest a book"), enabled_func = function() return hardcover:isActive() end,
       callback = function() hardcover.provider:showRandomBookDialog() end },
   }

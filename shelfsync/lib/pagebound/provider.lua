@@ -41,7 +41,7 @@ function Pagebound:linkBook(book, link_method)
   if lookup_error then
     logger.warn("Pagebound: Couldn't check the book's status, not adding it to Currently Reading: " .. tostring(lookup_error))
     UIManager:show(InfoMessage:new {
-      text = _("Linked, but couldn't check the book's status on Pagebound, so it wasn't added to Currently Reading automatically. Use \"Update status\" to set it manually."),
+      text = _("Linked, but couldn't check the book's status on Pagebound, so it wasn't added to Currently Reading automatically. Use \"Reading status\" to set it manually."),
       icon = "notice-warning",
     })
   elseif not status.status_id then
@@ -53,7 +53,7 @@ function Pagebound:linkBook(book, link_method)
       logger.warn("Pagebound: Failed to add book as Currently Reading")
       self.state.book_status = added or {}
       UIManager:show(InfoMessage:new {
-        text = _("Linked, but couldn't add the book to Currently Reading on Pagebound. Use \"Update status\" to set it manually."),
+        text = _("Linked, but couldn't add the book to Currently Reading on Pagebound. Use \"Reading status\" to set it manually."),
         icon = "notice-warning",
       })
     end

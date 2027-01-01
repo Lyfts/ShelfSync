@@ -23,6 +23,7 @@ local StoryGraphBookActions = require("shelfsync/lib/storygraph/book_actions")
 local HardcoverAccount = require("shelfsync/lib/hardcover/account_ui")
 local HardcoverBookActions = require("shelfsync/lib/hardcover/book_actions")
 local GoodreadsAccount = require("shelfsync/lib/goodreads/account_ui")
+local GoodreadsBookActions = require("shelfsync/lib/goodreads/book_actions")
 local FableAccount = require("shelfsync/lib/fable/account_ui")
 local PageboundAccount = require("shelfsync/lib/pagebound/account_ui")
 local PageboundBookActions = require("shelfsync/lib/pagebound/book_actions")
@@ -59,9 +60,9 @@ To fix it:
 1. Log in to app.thestorygraph.com in a browser
 2. Open dev tools (F12) > Application/Storage > Cookies > app.thestorygraph.com
 3. Copy '_storygraph_session' and 'remember_user_token' values
-4. In KOReader: ShelfSync > Connections > Accounts and sign in > StoryGraph, paste each one in
+4. In KOReader: ShelfSync > Connections > StoryGraph, paste each one in
 
-Re-enable StoryGraph under ShelfSync > Connections > Enabled services.]]),
+Re-enable StoryGraph under ShelfSync > Connections > StoryGraph.]]),
   },
   {
     key = "hardcover",
@@ -82,9 +83,9 @@ Re-enable StoryGraph under ShelfSync > Connections > Enabled services.]]),
     },
     auth_help_text = _([[Your Hardcover OAuth session or API token is invalid or has expired. Syncing is paused.
 
-To fix it, sign in again from ShelfSync > Connections > Accounts and sign in > Hardcover, or update the API token fallback there.
+To fix it, sign in again from ShelfSync > Connections > Hardcover, or update the API token fallback there.
 
-Re-enable Hardcover under ShelfSync > Connections > Enabled services.]]),
+Re-enable Hardcover under ShelfSync > Connections > Hardcover.]]),
   },
   {
     key = "goodreads",
@@ -96,6 +97,7 @@ Re-enable Hardcover under ShelfSync > Connections > Enabled services.]]),
     settings_class = GoodreadsSettings,
     settings_filename = "goodreadssync_settings.lua",
     account_ui = GoodreadsAccount,
+    book_actions = GoodreadsBookActions,
     highlight_menu_name = "13_2_make_goodreads_highlight_item",
     auth_setting_key = SETTING.GOODREADS.SESSION_COOKIE,
     auth_help_text = _([[Your Goodreads session has expired or is invalid. Syncing is paused.
@@ -104,9 +106,9 @@ To fix it:
 1. Log in to goodreads.com in a browser
 2. Open dev tools (F12) > Network tab, reload the page
 3. Click any request to www.goodreads.com, find "Cookie" under Request Headers
-4. Right-click it > Copy Value, and paste the whole thing into ShelfSync > Connections > Accounts and sign in > Goodreads
+4. Right-click it > Copy Value, and paste the whole thing into ShelfSync > Connections > Goodreads
 
-Re-enable Goodreads under ShelfSync > Connections > Enabled services.]]),
+Re-enable Goodreads under ShelfSync > Connections > Goodreads.]]),
   },
   {
     key = "fable",
@@ -123,9 +125,9 @@ Re-enable Goodreads under ShelfSync > Connections > Enabled services.]]),
     auth_help_text = _([[Your Fable session has expired or is invalid. Syncing is paused.
 
 To fix it:
-Go to ShelfSync > Connections > Accounts and sign in > Fable, and log in again with your Fable email and password.
+Go to ShelfSync > Connections > Fable, and log in again with your Fable email and password.
 
-Re-enable Fable under ShelfSync > Connections > Enabled services.]]),
+Re-enable Fable under ShelfSync > Connections > Fable.]]),
   },
   {
     key = "pagebound",
@@ -143,9 +145,9 @@ Re-enable Fable under ShelfSync > Connections > Enabled services.]]),
     auth_help_text = _([[Your Pagebound session has expired or is invalid. Syncing is paused.
 
 To fix it:
-Open ShelfSync > Connections > Accounts and sign in > Pagebound and log in again with your Pagebound email and password.
+Open ShelfSync > Connections > Pagebound and log in again with your Pagebound email and password.
 
-Re-enable Pagebound under ShelfSync > Connections > Enabled services.]]),
+Re-enable Pagebound under ShelfSync > Connections > Pagebound.]]),
   },
   {
     key = "librarything",
@@ -162,9 +164,9 @@ Re-enable Pagebound under ShelfSync > Connections > Enabled services.]]),
     auth_help_text = _([[Your LibraryThing session has expired or is invalid. Syncing is paused.
 
 To fix it:
-Use ShelfSync > Connections > Accounts and sign in > LibraryThing > Sign in with LibraryThing, or enter its session cookies under LibraryThing > Session cookies (or in shelfsync_config.lua).
+Use ShelfSync > Connections > LibraryThing > Sign in with LibraryThing, or enter its session cookies under LibraryThing > Session cookies (or in shelfsync_config.lua).
 
-Re-enable LibraryThing under ShelfSync > Connections > Enabled services.]]),
+Re-enable LibraryThing under ShelfSync > Connections > LibraryThing.]]),
   },
 }
 

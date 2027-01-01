@@ -237,22 +237,68 @@ function Dashboard:_syncNow()
   })
 end
 
+local STATUS_ICONS = {
+  [STATUS.STATUS.TO_READ] = ICON.BOOKMARK,
+  [STATUS.STATUS.READING] = ICON.OPEN_BOOK,
+  [STATUS.STATUS.FINISHED] = ICON.CHECKMARK,
+  [STATUS.STATUS.PAUSED] = ICON.PAUSE,
+  [STATUS.STATUS.DNF] = ICON.STOP_CIRCLE,
+}
+
+local function statusSupportedByKey(provider_key, status_id)
+  if status_id == STATUS.STATUS.PAUSED then
+    return provider_key ~= "librarything" and provider_key ~= "fable"
+  elseif status_id == STATUS.STATUS.DNF then
+    return provider_key ~= "librarything"
+  end
+  return true
+end
+
 function Dashboard:_statusItems(selection, parent_menu)
+  local targeted = {}
+  for _index, provider in ipairs(PROVIDERS) do
+    local engine = self.app.engines[provider.key]
+    if engine:isActive() and engine.settings:bookLinked()
+        and (selection == nil or selection[provider.key]) then
+      table.insert(targeted, { key = provider.key, engine = engine })
+    end
+  end
+  local target_engine = #targeted == 1 and targeted[1].engine or nil
+
   local items = {}
   for _index, status_id in ipairs({
     STATUS.STATUS.TO_READ, STATUS.STATUS.READING, STATUS.STATUS.FINISHED,
     STATUS.STATUS.PAUSED, STATUS.STATUS.DNF,
   }) do
-    table.insert(items, {
-      text = _(STATUS.STATUS_NAME[status_id]),
-      callback = function()
-        self.app:onShelfSyncSetCommonStatus(status_id, function()
-          if parent_menu and parent_menu._shelfsync_open then
-            parent_menu:updateItems()
-          end
-        end, selection)
-      end,
-    })
+    local any_supported = #targeted == 0
+    for _target_index, target in ipairs(targeted) do
+      if statusSupportedByKey(target.key, status_id) then
+        any_supported = true
+        break
+      end
+    end
+    if any_supported then
+      local icon = STATUS_ICONS[status_id]
+      local item = {
+        text = (icon and (icon .. "  ") or "") .. _(STATUS.STATUS_NAME[status_id]),
+        callback = function()
+          self.app:onShelfSyncSetCommonStatus(status_id, function()
+            local menu = parent_menu or self.menu_dialog
+            if menu and menu._shelfsync_open then
+              menu:updateItems()
+            end
+          end, selection)
+        end,
+      }
+      if target_engine then
+        item.radio = true
+        item.checked_func = function()
+          return target_engine.state.book_status ~= nil
+            and target_engine.state.book_status.status_id == status_id
+        end
+      end
+      table.insert(items, item)
+    end
   end
   return items
 end
@@ -321,13 +367,22 @@ function Dashboard:_promptMissingStatuses(document)
     text = _("These services have no known reading status: ") .. table.concat(labels, ", ")
       .. _(". Check them and mark as Currently Reading if they have no status?"),
     ok_callback = function()
-      local failed = {}
+      local marked, found, failed = {}, {}, {}
       local function updateNext(index)
         local target = targets[index]
         if not target then
           if #failed > 0 then
             UIManager:show(InfoMessage:new { text = _("Could not check reading status on: ") .. table.concat(failed, ", "),
               icon = "notice-warning" })
+          elseif #marked > 0 or #found > 0 then
+            local messages = {}
+            if #marked > 0 then
+              table.insert(messages, _("Marked as Currently Reading on: ") .. table.concat(marked, ", "))
+            end
+            if #found > 0 then
+              table.insert(messages, _("Already has a status on: ") .. table.concat(found, ", "))
+            end
+            UIManager:show(InfoMessage:new { text = table.concat(messages, "\n"), timeout = 3 })
           end
           return
         end
@@ -337,8 +392,14 @@ function Dashboard:_promptMissingStatuses(document)
             or not StatusMenu.wantsReading(engine, document.file) then
           return updateNext(index + 1)
         end
-        engine.cache:queueReadingIfNoStatus(document.file, function(outcome)
-          if not outcome then table.insert(failed, engine.label) end
+        engine.cache:queueReadingIfNoStatus(document.file, function(outcome, err)
+          if outcome == "marked" then
+            table.insert(marked, engine.label)
+          elseif outcome == "found" then
+            table.insert(found, engine.label)
+          elseif not outcome then
+            table.insert(failed, engine.label .. (err and (" (" .. tostring(err) .. ")") or ""))
+          end
           if self.menu_dialog and self.menu_dialog._shelfsync_open then self.menu_dialog:updateItems() end
           UIManager:nextTick(function() updateNext(index + 1) end)
         end)
@@ -500,7 +561,13 @@ function Dashboard:_showMenu(title, item_table, subtitle)
       local is_disabled = item.enabled == false or (item.enabled_func and not item.enabled_func())
       item.dim = is_disabled and true or item._shelfsync_original_dim
       if item.enabled_func and not item.enabled_func() then
-        item.mandatory = item.unavailable_reason_func and item.unavailable_reason_func() or _("Unavailable")
+        if item.unavailable_reason_func then
+          item.mandatory = item.unavailable_reason_func()
+        elseif item.mandatory_func then
+          item.mandatory = item.mandatory_func()
+        else
+          item.mandatory = _("Unavailable")
+        end
         item.mandatory_dim = true
       elseif item.mandatory_func then
         item.mandatory = item.mandatory_func()
@@ -555,7 +622,9 @@ function Dashboard:_showMenu(title, item_table, subtitle)
     onMenuChoice = function(menu_instance, item)
       if item.callback then
         item.callback(menu_instance)
-        menu_instance:updateItems()
+        if menu_instance._shelfsync_open ~= false then
+          menu_instance:updateItems()
+        end
       end
       return true
     end,
@@ -566,6 +635,8 @@ function Dashboard:_showMenu(title, item_table, subtitle)
     onMenuHold = function(menu_instance, item)
       if item.hold_callback and (not item.enabled_func or item.enabled_func(menu_instance)) then
         item.hold_callback(menu_instance)
+      elseif item.help_text then
+        UIManager:show(InfoMessage:new { text = item.help_text })
       end
       return true
     end,

@@ -11,6 +11,17 @@ local ICON = require("shelfsync/lib/common/constants/icons")
 
 local BookActions = {}
 
+local function closeMenu(menu_instance)
+  if not menu_instance then return end
+  if menu_instance.onReturn then
+    menu_instance:onReturn()
+  elseif menu_instance.onCloseAllMenus then
+    menu_instance:onCloseAllMenus()
+  elseif menu_instance.onClose then
+    menu_instance:onClose()
+  end
+end
+
 function BookActions.items(self)
   local items = {
     {
@@ -347,7 +358,7 @@ function BookActions.reviewItems(self, menu_instance)
           self.cache:cacheUserBook()
           UIManager:show(InfoMessage:new { text = "Review saved!" })
           self.state.review = nil -- Clear temp state
-          menu_instance:onClose()
+          closeMenu(menu_instance)
         else
           UIManager:show(InfoMessage:new { text = "Failed to save review" })
         end
@@ -357,7 +368,7 @@ function BookActions.reviewItems(self, menu_instance)
       text = "Cancel Review",
       callback = function(menu_instance)
         self.state.review = nil
-        menu_instance:onClose()
+        closeMenu(menu_instance)
       end
     }
   }
